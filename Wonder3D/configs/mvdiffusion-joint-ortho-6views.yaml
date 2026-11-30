@@ -1,4 +1,4 @@
-pretrained_model_name_or_path: 'lambdalabs/sd-image-variations-diffusers'
+pretrained_model_name_or_path: './ckpts/'
 pretrained_unet_path: './ckpts/'
 revision: null
 validation_dataset:
@@ -39,4 +39,4 @@ unet_from_pretrained_kwargs:
 num_views: 6
 camera_embedding_type: 'e_de_da_sincos'
 
-enable_xformers_memory_efficient_attention: true
+enable_xformers_memory_efficient_attention: false
