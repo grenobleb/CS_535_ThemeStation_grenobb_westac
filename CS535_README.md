@@ -45,11 +45,13 @@ Later stages load that checkpoint, not a mesh file:
 
 _Draft. We will update this section as decisions are made._
 
-1. **Pick the model:** InstantMesh or CRM (or both), based on GPU memory, install effort and output quality on our test concept images.
+1. **Pick the model:** ~~InstantMesh or CRM (or both)~~ — **decided: InstantMesh.** Measured on 2026-11-30: ~35 s per image, outputs a mesh with a baked 1024x1024 UV texture map, peaking at **22,553 MiB of 24,463 (`nvidia-smi`, post-reboot)** — slightly above Stage II's 21.5 GB, so there is under 2 GB of headroom and nothing can run co-resident with it. See [Milestone 3](#milestone-3--instantmesh-standalone).
 2. **Add a coarse-3D step that uses the new model:** run it on the background-removed concept image in `data/concept_images/` and save the output mesh. Keep Wonder3D as the default and add a `run.py` flag to choose the backend.
 3. **Load the mesh into Stage II.** Options we are looking at:
    - **Option A: mesh → SDF initialization.** `ImplicitSDF` can already initialize from a mesh with `shape_init: "mesh:<path>"` ([implicit_sdf.py:163](threestudio/models/geometry/implicit_sdf.py#L163)). However, `ThemeStation.on_fit_start()` currently raises `"not implemented error"` when `shape_init` is set ([themestation.py:98-102](threestudio/systems/themestation.py#L98-L102)), so that guard needs to be addressed. Texture would not be inherited, so color would need to be learned or baked separately.
    - **Option B: fit a Wonder3D-compatible checkpoint from the mesh.** Train a short instant-nsr-pl / threestudio stage on renders of the InstantMesh/CRM mesh so the rest of the pipeline stays unchanged.
+
+   _Evidence from milestone 3 (2026-11-30):_ InstantMesh emits a real mesh **plus a baked UV texture map**, which Option A can consume directly via `shape_init`, whereas Option B would discard that texture and spend training time rebuilding it. That leans Option A. It is not settled, because Option A does not inherit texture the way `geometry_convert_inherit_texture: true` does from a checkpoint, and the `on_fit_start()` guard still has to be dealt with either way.
 4. **Update the rendering scripts** that read the coarse 3D (`run_coarse3d_video.sh`, `run_render_init_images.sh`) so the DreamBooth concept-prior step still gets its random views.
 5. **Evaluate:** run the same concept images and reference models through the Wonder3D baseline and the new backend, then compare initial-3D quality, final-3D quality and runtime.
 
@@ -61,7 +63,7 @@ _Draft. We will update this section as decisions are made._
 
 - [x] Environment set up and the original pipeline runs end to end (Wonder3D baseline) — 2026-11-29, see [Original Experiment: Notes and Results](#original-experiment-notes-and-results)
 - [X] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run if time allows
-- [ ] New model installed and run on our concept images on its own - Using Instant Mesh
+- [x] New model installed and run on our concept images on its own - Using Instant Mesh — 2026-11-30, both owls in 69 s, see [Milestone 3 — InstantMesh standalone](#milestone-3--instantmesh-standalone)
 - [ ] New model added as a coarse-3D backend in `run.py`
 - [ ] Stage II accepts the new initial 3D (Option A or B above)
 - [ ] Rendering / DreamBooth steps work with the new initial 3D
@@ -633,6 +635,273 @@ already had it done.
   *shared* Stage II path and will still be needed with InstantMesh or CRM.
 - Reproduction now depends on third-party model mirrors. If those disappear too, the pipeline breaks
   again — consider archiving the weights somewhere the team controls.
+
+---
+
+## Milestone 3 — InstantMesh standalone
+
+> Run date: **2026-11-30**. InstantMesh `instant-mesh-large`, inputs
+> `data/concept_images/elevation_20/{owl_0,owl_1}.png` — the same images the Wonder3D baseline
+> used, so the two are comparable. This milestone is InstantMesh **on its own**; nothing in
+> `run.py` or Stage II has been touched yet.
+
+### Headline
+
+InstantMesh works on this machine and produces a clean textured mesh. Its published install
+recipe fails here for the same two reasons ThemeStation's did, and its `requirements.txt` no
+longer resolves to a working environment at all — **six things had to change before it ran once**.
+
+On speed, with the comparison stated honestly: InstantMesh replaces Wonder3D's multi-view step
+(67 s) *and* the instant-nsr-pl coarse-3D fit (~6 min) with a single ~35 s pass — roughly
+**7 min to 35 s** for that portion. But this document already established in milestone 1 that
+Stage IV dominates everything else by an order of magnitude, so **a faster coarse-3D stage cannot
+move the end-to-end number much**. Speed is not the reason to prefer InstantMesh. The reason to
+evaluate it is the *quality* of the mesh Stage IV starts from, which is what milestone 8 measures.
+
+### The install recipe cannot be followed as written
+
+InstantMesh's README says:
+
+```bash
+pip install torch==2.1.0 torchvision==0.16.0 torchaudio==2.1.0 --index-url .../cu121
+pip install xformers==0.0.22.post7
+```
+
+Both lines are wrong for this hardware, and in the same ways milestone 1 already documented:
+
+1. **`torch 2.1.0+cu121` has no `sm_120` kernels.** Same silent-zeros failure as Blocker 1 — it
+   does not raise, it returns garbage. Use `torch 2.7.1+cu128` and verify `get_arch_list()`
+   before trusting anything. Our env reports
+   `['sm_75','sm_80','sm_86','sm_90','sm_100','sm_120','compute_120']` and a non-zero matmul.
+2. **xformers aborts on Blackwell**, as milestone 1 measured directly: xformers 0.0.31 dispatches
+   the Hopper FlashAttention kernel on `sm_120` and hard-aborts the process
+   (see [xformers is unusable on Blackwell](#xformers-is-unusable-on-blackwell)). That measured
+   abort is the whole reason to leave it out; we did not install it here to re-confirm it.
+
+   Omitting it is **safe**, and the code says why. `zero123plus/pipeline.py:89` checks
+   `torch.__version__ >= '2.0'` *first* and takes `AttnProcessor2_0`, reaching
+   `is_xformers_available()` at `:91` only on older torch. On torch 2.7.1 that branch is never
+   taken, and every xformers reference in the repo is guarded, so nothing raises when it is
+   absent.
+
+   > **Correction.** An earlier draft of this section claimed `pipeline.py:185-186` would prefer
+   > `XFormersAttnProcessor` "whenever xformers merely imports", and called omitting it
+   > *required*. That is wrong twice over. Those lines sit in `DepthControlUNet.__init__`, which
+   > is constructed only by `Zero123PlusPipeline.add_controlnet` (`:317-320`) — and
+   > `add_controlnet` **has no call site anywhere in the repo** (`run.py`, `app.py`, `train.py`,
+   > all of `src/`). The depth-controlnet path is unreachable during inference, so installing
+   > xformers would not route InstantMesh's attention onto it. The decision stands on milestone
+   > 1's measured abort; the mechanism in the earlier draft was invented from a fast read.
+
+### Three more fixes, none of them in InstantMesh's docs
+
+| # | problem | cause | fix |
+|---|---|---|---|
+| 3 | `ModuleNotFoundError: No module named 'pip'` | `conda create -n <env> python=3.10` does not install pip | `conda install -y -n <env> pip` |
+| 4 | `ImportError: cannot import name 'split_torch_state_dict_into_shards'` on `import diffusers` | `transformers==4.34.1` → `tokenizers==0.14.1` caps `huggingface_hub<0.18`, but **accelerate is unpinned**, so pip takes 0.32.1, which needs hub ≥ 0.23 | pin `accelerate==0.24.1` |
+| 5 | `ModuleNotFoundError: No module named 'pkg_resources'` then `'onnxruntime'` | `setuptools>=81` dropped `pkg_resources` (lightning imports it); `rembg` declares no runtime | pin `setuptools<81`, add `onnxruntime` |
+
+Fix 4 is worth dwelling on: **InstantMesh's `requirements.txt` was correct when published and is
+broken now**, purely because one dependency is unpinned and the ecosystem moved. Anyone cloning
+it today hits this on the first `import diffusers`. Fixes 3 and 5 are the same traps
+`requirements-blackwell.txt` already records for the baseline env.
+
+The working recipe is [requirements-instantmesh-blackwell.txt](requirements-instantmesh-blackwell.txt),
+with every deviation annotated in place.
+
+### Why a separate conda env
+
+InstantMesh pins `diffusers==0.20.2`, `transformers==4.34.1`, `pytorch-lightning==2.1.2`.
+ThemeStation needs `diffusers==0.19.3` (its VSD guidance uses the 0.19.3-era `LoRAAttnProcessor` /
+`AttnProcsLayers`, and the `huggingface_hub==0.25.2` pin exists *because* 0.19.3 imports
+`cached_download`). Upgrading in place would risk the baseline that took 11 fixes to stabilise.
+
+A second env costs nothing architecturally: `run.py` already invokes every stage as a subprocess
+through shell scripts, so no in-process import ever has to satisfy both pin sets. Env name
+`instantmesh`; interpreter `/home/aubuntu/miniforge3/envs/instantmesh/bin/python`.
+
+### Measurements
+
+| | cold (first run) | warm |
+|---|---|---|
+| `hatsune_miku.png` (their example) | 725 s | **37 s** |
+| `owl_0` + `owl_1` together | — | **69 s** |
+
+**The cold number is almost entirely downloads.** Measured on disk after this run:
+
+| repo | size | where |
+|---|---|---|
+| `sudo-ai/zero123plus-v1.2` | **5.2 GB** | `~/.cache/huggingface/hub/` |
+| `TencentARC/InstantMesh` | **3.1 GB** | `~/.cache/huggingface/hub/` |
+| `facebook/dino-vitb16` | 343 MB | `~/.cache/huggingface/hub/` |
+| `u2net.onnx` (rembg) | 168 MB | `~/.u2net/` |
+| | **≈ 8.8 GB** | |
+
+Two things to be clear about, because an earlier draft of this section got both wrong:
+
+- **It is ~8.8 GB, not ~2.5 GB.** (2.5 GB is *Wonder3D's* footprint, recorded earlier in this
+  document; it was carried over by mistake. The cold run spent ~688 s downloading, which at
+  2.5 GB would imply 3.6 MB/s — the number should not have survived a sanity check.)
+- **Nothing lands in `InstantMesh/ckpts/`.** That directory is never created. `run.py` calls
+  `hf_hub_download` without `local_dir`, so everything goes to `~/.cache/huggingface/hub/`, and
+  rembg's model to `~/.u2net/`. Budget disk **outside** the repo accordingly.
+
+Quote the warm numbers for runtime.
+
+| run | torch allocated | torch reserved | `nvidia-smi` peak |
+|---|---|---|---|
+| smoke, 1 image (pre-reboot) | 20,417 MiB | 21,350 MiB | — *(NVML broken)* |
+| both owls (pre-reboot) | 20,778 MiB | 21,862 MiB | — *(NVML broken)* |
+| **both owls (post-reboot)** | 20,777 MiB | 21,958 MiB | **22,553 MiB** of 24,463 |
+
+The last row is the one to quote: both figures come from **the same run**, so they are directly
+comparable for the first time.
+
+**The torch counters understate true GPU use by 595 MiB** (22,553 − 21,958), which is the CUDA
+context plus non-torch allocations. That is 2.7%, and it confirms the "treat them as a floor"
+caveat that the pre-reboot numbers carried. Run-to-run variance on the torch figure is small
+(21,862 → 21,958 MiB, 0.4%).
+
+**InstantMesh-large uses nearly the whole card: 22.0 GiB of 23.9 GiB, leaving ~1.9 GB.** That is
+slightly *more* than Stage II's 21.5 GB, not less — an earlier draft said "about the same", which
+understated it. It fits comfortably on its own, but there is no room to run it co-resident with
+anything substantial, which is the constraint milestone 4 has to design around.
+
+### `nvidia-smi` was broken during the first measurements — resolved
+
+The first round of figures had to be taken without `nvidia-smi`, because every call failed:
+
+```
+Failed to initialize NVML: Driver/library version mismatch
+NVML library version: 595.99
+```
+
+The loaded kernel module (595.71.05) and the NVML userspace library (595.99) disagreed — a driver
+update had landed without a reboot. CUDA was **unaffected**; only NVML queries failed, with exit
+18 and no output, so external VRAM sampling was impossible and the figures came from
+`torch.cuda.max_memory_{allocated,reserved}` measured in-process instead.
+
+**A reboot fixed it** (driver 595.99.02, kernel 7.0.0-44), and the run was repeated with both
+probes active at once. That is the "post-reboot" row above, and it retires the caveat: the gap
+between the in-process and whole-GPU figures is **595 MiB**, so the earlier numbers were honest
+floors that understated true use by under 3%.
+
+Worth keeping as a general lesson: a driver update without a reboot silently removes your only
+external GPU instrument while leaving CUDA working, so results keep coming and look fine. If
+`nvidia-smi` ever returns exit 18, reboot before trusting any memory figure — and prefer
+measurements taken with both probes in the same process run.
+
+### Output format — and what it means for Stage II
+
+```
+InstantMesh/outputs/instant-mesh-large/
+  images/<name>.png    # the Zero123++ six-view grid
+  meshes/<name>.obj    # + .mtl + a baked 1024x1024 texture .png  (--export_texmap)
+  videos/<name>.mp4    # 120-frame turntable
+```
+
+`owl_1.obj` is 5.6 MB, `owl_0.obj` 4.6 MB.
+
+Practical notes on `run.py`, for milestone 4:
+
+- It accepts a **directory** and globs `png/jpg/webp` from it, which is why both owls ran in one
+  load.
+- **Both models are co-resident for the whole of Stage 1.** `pipeline.to(device)` is line 117 and
+  `model.to(device)` — the reconstruction LRM — is line 130, *before* Stage 1 begins at line 156.
+  The `del pipeline` at line 188 comes after the entire Stage-1 loop, so it only buys headroom for
+  Stage 2. Peak is therefore **not** `max(Zero123++, LRM)`; it is both weight sets plus whichever
+  stage's activations are larger. Do not size a co-resident milestone-4 configuration on the
+  assumption that the two stages are serialised in memory — they are not.
+- Input handling is fragile for anything but simple names: `os.listdir` is unsorted, only
+  lowercase `.png/.jpg/.webp` match (no `.jpeg`, no uppercase), and the output name comes from
+  `basename.split('.')[0]`, which truncates at the **first** dot. Harmless for `owl_0.png`, but
+  the project's other concept images are named `*_clipdrop-background-removal.png`, and any two
+  inputs sharing a prefix before their first dot will silently overwrite each other's mesh.
+
+Unlike ThemeStation's `run.py`, InstantMesh's does **not** parse `CUDA_VISIBLE_DEVICES` and crash
+when it is unset — it is a plain `torch.device('cuda')`.
+
+**rembg never ran on our inputs — and that is better than it surviving.** The concern was real:
+our concept images already had their backgrounds removed manually, so re-segmenting could have
+eaten part of the subject. But `src/utils/infer_util.py:16-18` short-circuits:
+
+```python
+do_remove = True
+if image.mode == "RGBA" and image.getextrema()[3][0] < 255:
+    do_remove = False
+```
+
+Both owls are RGBA 512x512 with alpha extrema `(0, 255)`, so `do_remove` is `False` and
+`rembg.remove` is skipped entirely. **`--no_rembg` is unnecessary for any already-transparent
+input** — upstream guards it for you.
+
+Two consequences worth carrying forward:
+
+- The risk is **untested, not retired**. Any opaque/RGB input *will* go through rembg — including
+  anything coming out of Stage I DreamBooth generation, which emits RGB. Milestone 4 has to
+  re-check this the moment it feeds a generated concept image in.
+- `run.py:166` still applies `resize_foreground(image, 0.85)` to every input that is not
+  `--no_rembg`: it crops to the alpha bounding box, squares it and re-pads. So the image the
+  model sees is **not** byte-identical to the file on disk even when rembg is skipped.
+
+(`onnxruntime` is still a hard requirement despite this: `import rembg` is top-level at
+`run.py:5` and `rembg.new_session()` runs unconditionally at `:158`.)
+
+### Quality, and what it implies for Option A vs Option B
+
+The front is strong — blue tunic, gold belt and yellow eyes all survive into the mesh — and the
+silhouette is clean from every angle. **The back is a smooth, featureless brown surface**, which
+is what single-image reconstruction gives when the input only shows the front.
+
+That asymmetry is the whole point of what follows: repairing it is exactly what ThemeStation's
+Stage II is for. Two observations for the milestone 4 decision:
+
+- InstantMesh gives us a real mesh **with a baked UV texture map**, not vertex colours. Option A
+  (`shape_init: "mesh:<path>"`) can consume that directly.
+- Option B — refitting a Wonder3D-compatible instant-nsr-pl checkpoint from renders of the mesh —
+  would discard that texture and spend training time rebuilding what we already have.
+
+That points at Option A, but it is not settled: Option A does not inherit texture the way
+`geometry_convert_inherit_texture: true` does from a checkpoint, and
+`ThemeStation.on_fit_start()` still raises `"not implemented error"` when `shape_init` is set
+([themestation.py:98-102](threestudio/systems/themestation.py#L98-L102)). Milestone 4 decides.
+
+### Reproducing this
+
+```bash
+# env (see requirements-instantmesh-blackwell.txt for why each pin differs)
+conda create -y -n instantmesh python=3.10
+conda install -y -n instantmesh pip
+conda install -y -n instantmesh -c nvidia cuda-toolkit=12.8
+IMPY=~/miniforge3/envs/instantmesh/bin/python
+$IMPY -m pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.7.1 torchvision==0.22.1
+$IMPY -c "import torch;al=torch.cuda.get_arch_list();s=torch.randn(1000,1000,device='cuda').sum().item();assert 'sm_120' in al and abs(s)>1.0,(al,s);print('OK',s)"
+$IMPY -m pip install -r requirements-instantmesh-blackwell.txt
+CUDA_HOME=~/miniforge3/envs/instantmesh TORCH_CUDA_ARCH_LIST="12.0" \
+  $IMPY -m pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast.git"
+
+# run (weights download themselves on first use, ~8.8 GB, into ~/.cache and ~/.u2net)
+git clone https://github.com/TencentARC/InstantMesh.git
+cd InstantMesh && CUDA_VISIBLE_DEVICES=0 $IMPY run.py \
+  configs/instant-mesh-large.yaml ../data/concept_images/elevation_20 \
+  --save_video --export_texmap
+
+# To reproduce the VRAM figures, go through the wrapper instead -- a bare run.py prints
+# no memory number at all, so the figures above are otherwise unverifiable:
+cd InstantMesh && CUDA_VISIBLE_DEVICES=0 $IMPY ../scripts/instantmesh_vram_wrap.py \
+  configs/instant-mesh-large.yaml ../data/concept_images/elevation_20 \
+  --save_video --export_texmap
+```
+
+[`scripts/instantmesh_vram_wrap.py`](scripts/instantmesh_vram_wrap.py) is committed precisely so
+the numbers above are checkable; it reports `torch.cuda.max_memory_{allocated,reserved}` at exit.
+
+Four separate network dependencies must stay alive for this to work, and **all four** are
+Blocker-2 risks, not just the obvious two: `TencentARC/InstantMesh`, `sudo-ai/zero123plus-v1.2`,
+`facebook/dino-vitb16` (the config's `encoder_model_name`) and rembg's `u2net.onnx`. The first
+two were verified public and ungated on 2026-11-30; the other two downloaded successfully the
+same day. Milestone 1 lost three weight repos to removal, so archiving all four somewhere the
+team controls is worth doing before the report.
 
 ---
 

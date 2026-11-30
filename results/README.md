@@ -59,3 +59,48 @@ lose variety, and checkpoint 150 drifts into close-up crops that Wonder3D cannot
 needs a whole object in frame.
 
 The other 316 images stay in `dreambooth/output/` (79 MB, gitignored).
+
+---
+
+## `milestone3-instantmesh/{owl_0,owl_1}/`
+
+Milestone 3: **InstantMesh run standalone**, on the same concept images the Wonder3D baseline
+used, before any integration into `run.py`. Run on 2026-11-30 with the `instant-mesh-large`
+variant and `--save_video --export_texmap`.
+
+Both images were produced in a single invocation (InstantMesh's `run.py` accepts a directory),
+taking **69-71 s for the pair** with weights already cached (about 37 s each when run
+separately), at a peak of **22,553 MiB of 24,463**.
+
+That figure is from `nvidia-smi` on a post-reboot run with
+[`scripts/instantmesh_vram_wrap.py`](../scripts/instantmesh_vram_wrap.py) reporting torch's own
+counters in the same process: torch reserved 21,958 MiB, so the in-process number understates
+whole-GPU use by 595 MiB (the CUDA context). It is directly comparable to the milestone-1
+Wonder3D figures, which were also taken with `nvidia-smi`. Full notes in
+[CS535_README.md](../CS535_README.md#milestone-3--instantmesh-standalone).
+
+| file | what it is |
+|---|---|
+| `zero123plus_6views.png` | the six-view grid Zero123++ generates — InstantMesh's intermediate, analogous to Wonder3D's multi-view step |
+| `turntable.mp4` | 120-frame turntable of the reconstructed mesh |
+| `turntable_contact_sheet.png` | 8 frames of that turntable tiled 4×2, for a view at a glance |
+| `texture_map.png` | the baked 1024×1024 UV texture that `--export_texmap` produces |
+
+**The `.obj` meshes are deliberately not here**, matching the milestone-1 judgement call.
+`owl_1.obj` is 5.6 MB and `owl_0.obj` is 4.6 MB. Both regenerate in a single 69 s invocation:
+
+```bash
+cd InstantMesh && CUDA_VISIBLE_DEVICES=0 \
+  /home/aubuntu/miniforge3/envs/instantmesh/bin/python run.py \
+  configs/instant-mesh-large.yaml ../data/concept_images/elevation_20 \
+  --save_video --export_texmap
+```
+
+They land in `InstantMesh/outputs/instant-mesh-large/meshes/` (gitignored). Milestone 4 consumes
+them from there, so there is no need to commit them.
+
+**What the contact sheet shows.** The front is strong — the blue tunic, gold belt and yellow eyes
+all survive into the mesh — and the silhouette is clean from every angle. The back is a smooth,
+featureless brown surface, which is what single-image reconstruction gives you when the input
+only shows the front. That asymmetry is the thing to watch in milestone 4: it is exactly the
+deficit ThemeStation's Stage II is supposed to repair.
