@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -122,13 +123,32 @@ class BaseImplicitGeometry(BaseGeometry):
         raise NotImplementedError
 
     def _isosurface(self, bbox: Float[Tensor, "2 3"], fine_stage: bool = False) -> Mesh:
-        def batch_func(x):
+        # CS535 fork: evaluating the implicit field over the whole isosurface grid
+        # (192^3 = 7.08M points) keeps every MLP activation alive for the backward pass,
+        # which is the single largest allocation in Stage II and what pushes it past 24 GB.
+        # Gradient-checkpointing the field evaluation recomputes those activations during
+        # backward instead of storing them. The computed mesh is numerically unchanged.
+        # Disable with THEMESTATION_ISOSURFACE_CHECKPOINT=0.
+        use_ckpt = (
+            os.environ.get("THEMESTATION_ISOSURFACE_CHECKPOINT", "1") != "0"
+            and torch.is_grad_enabled()
+        )
+
+        def _eval_field(x):
             # scale to bbox as the input vertices are in [0, 1]
-            field, deformation = self.forward_field(
+            return self.forward_field(
                 scale_tensor(
                     x.to(bbox.device), self.isosurface_helper.points_range, bbox
                 ),
             )
+
+        def batch_func(x):
+            if use_ckpt:
+                field, deformation = torch.utils.checkpoint.checkpoint(
+                    _eval_field, x, use_reentrant=False
+                )
+            else:
+                field, deformation = _eval_field(x)
             field = field.to(
                 x.device
             )  # move to the same device as the input (could be CPU)

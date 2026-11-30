@@ -42,34 +42,53 @@ for i in ckpt_list:
         ckpt_path = f"{root_dir}/checkpoint-{i}"
         print(ckpt_path)
 
-        model_id = "stabilityai/stable-diffusion-2-1-base"
+        model_id = "sd2-community/stable-diffusion-2-1-base"
 
-        unet = UNet2DConditionModel.from_pretrained(f"{ckpt_path}/unet")
+        # CS535 fork: upstream passed `dtype=torch.float16`, which is not a kwarg
+        # `DiffusionPipeline.from_pretrained` accepts (it is `torch_dtype`), so it was
+        # silently swallowed and the pipeline ran in fp32. Correcting the name alone is
+        # still not enough: `from_pretrained` does not cast modules handed to it by the
+        # caller, so the unet and text encoder must be loaded as fp16 themselves. Same
+        # bug as in threestudio/models/guidance/stable_diffusion_vsd_guidance.py.
+        unet = UNet2DConditionModel.from_pretrained(
+            f"{ckpt_path}/unet", torch_dtype=torch.float16
+        )
 
         # if you have trained with `--args.train_text_encoder` make sure to also load the text encoder
-        text_encoder = CLIPTextModel.from_pretrained(f"{ckpt_path}/text_encoder")
+        text_encoder = CLIPTextModel.from_pretrained(
+            f"{ckpt_path}/text_encoder", torch_dtype=torch.float16
+        )
 
         pipe = DiffusionPipeline.from_pretrained(
             model_id,
             unet=unet,
             text_encoder=text_encoder,
-            dtype=torch.float16,
+            torch_dtype=torch.float16,
             use_safetensors=True,
         ).to("cuda")
 
         if ckpt_i in [-1, -3]:  # run twrice for more samples
-            images = pipe(
-                prompt,
-                num_inference_steps=100,
-                guidance_scale=cfg_scale,
-                num_images_per_prompt=num_images_per_prompt,
-            ).images  # [0,255]
-            images += pipe(
-                prompt,
-                num_inference_steps=100,
-                guidance_scale=cfg_scale,
-                num_images_per_prompt=num_images_per_prompt,
-            ).images
+            # CS535 fork: 20 images per prompt plus classifier-free guidance is a batch
+            # of 40 latents through the UNet at once, which does not fit in 24 GB. Draw
+            # them in chunks instead. The total number of images is unchanged, and this
+            # branch passes no generator, so the samples are random either way.
+            chunk = int(os.environ.get("THEMESTATION_T2I_CHUNK", 5))
+
+            def sample(n):
+                out, left = [], n
+                while left > 0:
+                    b = min(chunk, left)
+                    out += pipe(
+                        prompt,
+                        num_inference_steps=100,
+                        guidance_scale=cfg_scale,
+                        num_images_per_prompt=b,
+                    ).images  # [0,255]
+                    left -= b
+                return out
+
+            images = sample(num_images_per_prompt)
+            images += sample(num_images_per_prompt)
         else:
             generator = [
                 torch.Generator(device="cuda").manual_seed(i)

@@ -631,7 +631,20 @@ class CustomJointAttention(Attention):
 
 class MVAttnProcessor:
     r"""
-    Default processor for performing attention-related computations.
+    Default (non-xformers) processor for multi-view attention.
+
+    NOTE (CS535 fork): the original implementation did not accept the
+    ``cross_domain_attention`` argument that ``BasicMVTransformerBlock.forward``
+    always passes (see the ``self.attn1(...)`` call above), so this processor raised
+    ``TypeError: MVAttnProcessor.__call__() got an unexpected keyword argument
+    'cross_domain_attention'`` whenever xformers was NOT installed. Upstream only ever
+    ran the ``XFormersMVAttnProcessor`` path, which hid the bug.
+
+    This version mirrors ``XFormersMVAttnProcessor`` exactly, but uses PyTorch's native
+    ``scaled_dot_product_attention`` instead of ``xformers.ops.memory_efficient_attention``
+    (xformers has no working kernel on sm_120 / Blackwell). SDPA is also memory-efficient,
+    so it avoids materialising the [b*heads, q, k] score matrix that the old
+    ``get_attention_scores`` + ``bmm`` path built.
     """
 
     def __call__(
@@ -641,8 +654,9 @@ class MVAttnProcessor:
         encoder_hidden_states=None,
         attention_mask=None,
         temb=None,
-        num_views=1,
-        multiview_attention=True
+        num_views=1.,
+        multiview_attention=True,
+        cross_domain_attention=False,
     ):
         residual = hidden_states
 
@@ -660,6 +674,11 @@ class MVAttnProcessor:
         )
         attention_mask = attn.prepare_attention_mask(attention_mask, sequence_length, batch_size)
 
+        if attention_mask is not None:
+            # expand the singleton query_tokens dimension so it can be added as a bias
+            _, query_tokens, _ = hidden_states.shape
+            attention_mask = attention_mask.expand(-1, query_tokens, -1)
+
         if attn.group_norm is not None:
             hidden_states = attn.group_norm(hidden_states.transpose(1, 2)).transpose(1, 2)
 
@@ -670,55 +689,35 @@ class MVAttnProcessor:
         elif attn.norm_cross:
             encoder_hidden_states = attn.norm_encoder_hidden_states(encoder_hidden_states)
 
-        key = attn.to_k(encoder_hidden_states)
-        value = attn.to_v(encoder_hidden_states)
+        key_raw = attn.to_k(encoder_hidden_states)
+        value_raw = attn.to_v(encoder_hidden_states)
 
-        # print('query', query.shape, 'key', key.shape, 'value', value.shape)
-        #([bx4, 1024, 320]) key torch.Size([bx4, 1024, 320]) value torch.Size([bx4, 1024, 320])
-        # pdb.set_trace()
         # multi-view self-attention
         if multiview_attention:
-            if num_views <= 6:
-                # after use xformer; possible to train with 6 views
-                key = rearrange(key, "(b t) d c -> b (t d) c", t=num_views).repeat_interleave(num_views, dim=0)
-                value = rearrange(value, "(b t) d c -> b (t d) c", t=num_views).repeat_interleave(num_views, dim=0)
-            else:# apply sparse attention
-                pass
-                # print("use sparse attention")  
-                # # seems that the sparse random sampling cause problems
-                # # don't use random sampling, just fix the indexes
-                # onekey = rearrange(key, "(b t) d c -> b t d c", t=num_views) 
-                # onevalue = rearrange(value, "(b t) d c -> b t d c", t=num_views)
-                # allkeys = []
-                # allvalues = []
-                # all_indexes = {
-                #     0 : [0, 2, 3, 4],
-                #     1: [0, 1, 3, 5],
-                #     2: [0, 2, 3, 4],
-                #     3: [0, 2, 3, 4],
-                #     4: [0, 2, 3, 4],
-                #     5: [0, 1, 3, 5]
-                # }
-                # for jj in range(num_views):
-                #     # valid_index = [x for x in range(0, num_views) if x!= jj]
-                #     # indexes = random.sample(valid_index, 3) + [jj] + [0]
-                #     indexes = all_indexes[jj]
+            key = rearrange(key_raw, "(b t) d c -> b (t d) c", t=num_views).repeat_interleave(num_views, dim=0)
+            value = rearrange(value_raw, "(b t) d c -> b (t d) c", t=num_views).repeat_interleave(num_views, dim=0)
 
-                #     indexes = torch.tensor(indexes).long().to(key.device)
-                #     allkeys.append(onekey[:, indexes])
-                #     allvalues.append(onevalue[:, indexes])
-                # keys = torch.stack(allkeys, dim=1) # checked, should be dim=1
-                # values = torch.stack(allvalues, dim=1) 
-                # key = rearrange(keys, 'b t f d c -> (b t) (f d) c')
-                # value = rearrange(values, 'b t f d c -> (b t) (f d) c')
-
+            if cross_domain_attention:
+                # cross domain attention: swap the two domains (rgb <-> normal) and append
+                key_0, key_1 = torch.chunk(key_raw, dim=0, chunks=2)  # keys shape (b t) d c
+                value_0, value_1 = torch.chunk(value_raw, dim=0, chunks=2)
+                key_cross = torch.concat([key_1, key_0], dim=0)
+                value_cross = torch.concat([value_1, value_0], dim=0)  # shape (b t) d c
+                key = torch.cat([key, key_cross], dim=1)
+                value = torch.cat([value, value_cross], dim=1)  # shape (b t) (t+1 d) c
+        else:
+            key = key_raw
+            value = value_raw
 
         query = attn.head_to_batch_dim(query).contiguous()
         key = attn.head_to_batch_dim(key).contiguous()
         value = attn.head_to_batch_dim(value).contiguous()
-        
-        attention_probs = attn.get_attention_scores(query, key, attention_mask)
-        hidden_states = torch.bmm(attention_probs, value)
+
+        # query/key/value are (batch*heads, tokens, dim_head); SDPA accepts this 3-D layout.
+        hidden_states = F.scaled_dot_product_attention(
+            query, key, value, attn_mask=attention_mask
+        )
+        hidden_states = hidden_states.to(query.dtype)
         hidden_states = attn.batch_to_head_dim(hidden_states)
 
         # linear proj
@@ -733,7 +732,7 @@ class MVAttnProcessor:
             hidden_states = hidden_states + residual
 
         hidden_states = hidden_states / attn.rescale_output_factor
-        
+
         return hidden_states
 
 

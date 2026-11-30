@@ -42,7 +42,10 @@ def load_module_weights(
         map_location = get_device()
 
     print(path)
-    ckpt = torch.load(path, map_location=map_location)
+    # CS535 fork: torch>=2.6 defaults weights_only=True, which rejects the omegaconf
+    # ListConfig stored in checkpoints written by this same pipeline. These are our own
+    # files, so load them in full.
+    ckpt = torch.load(path, map_location=map_location, weights_only=False)
 
     state_dict = ckpt["state_dict"]
     state_dict_to_load = state_dict

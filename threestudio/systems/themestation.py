@@ -201,8 +201,8 @@ class ThemeStation(BaseLift3DSystem):
                     if i.endswith("_view_ray_dict.pth"):
                         id = int(i.split("_view_ray_dict.pth")[0])
                         self.view_ray_dict_contextual[id] = torch.load(
-                            os.path.join(view_ray_dict_dir, i)
-                        )
+                            os.path.join(view_ray_dict_dir, i), weights_only=False
+                        )  # CS535 fork: torch>=2.6 default
 
                 img2img_strength = 50  # TODO: turn this hard code into config
                 if self.cfg.use_rgb_contextual_loss:

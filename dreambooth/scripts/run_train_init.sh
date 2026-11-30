@@ -9,7 +9,7 @@ max_train_steps=150
 INSTANCE_DIR="./data/data_rgb"$NORMAL"/"$obj_name""
 OUTPUT_DIR="./ckpt/base_model/"$obj_name"_text"
 
-MODEL_NAME="stabilityai/stable-diffusion-2-1-base"
+MODEL_NAME="sd2-community/stable-diffusion-2-1-base"
 accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $6 --num_processes 1 --gpu_ids "$5" train_dreambooth.py \
   --pretrained_model_name_or_path=$MODEL_NAME  \
   --instance_data_dir=$INSTANCE_DIR \
@@ -23,6 +23,7 @@ accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $
   --lr_warmup_steps=0 \
   --max_train_steps="$max_train_steps" \
   --train_text_encoder \
+  --gradient_checkpointing \
   --checkpointing_steps="$max_train_steps" \
   --seed=$8 \
 

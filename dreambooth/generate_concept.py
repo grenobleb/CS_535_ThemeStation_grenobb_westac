@@ -54,8 +54,11 @@ def main(gpu_ids, base_dir, obj_type, port, args):
         else:
             raise ValueError
 
+        # CS535 fork: ';' here meant the checkpoint cleanup ran even when generation
+        # failed, destroying ~12 minutes of DreamBooth training along with all 8
+        # checkpoints and leaving nothing to retry from. '&&' only cleans up on success.
         optimization_args = [
-            f'sh scripts/{bash_file_name} {obj_type} {obj_name} "{prompt}" "{gpu_ids[0]}" {port} {elevation} "{edit_prompt}" "{args.editing_prompt}"; \
+            f'sh scripts/{bash_file_name} {obj_type} {obj_name} "{prompt}" "{gpu_ids[0]}" {port} {elevation} "{edit_prompt}" "{args.editing_prompt}" && \
                 python run_remove_optimizer.py --obj_name {obj_name} --remove_ckpt --dreambooth_type variation_model;'
         ]
 

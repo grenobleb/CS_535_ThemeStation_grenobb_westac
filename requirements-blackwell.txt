@@ -1,0 +1,81 @@
+# ThemeStation dependencies for NVIDIA Blackwell (sm_120) GPUs -- CS535 fork.
+#
+# Why this file exists: the upstream requirements.txt pins torch==1.13.1+cu117, which has
+# NO kernels for sm_120. It does not crash -- it silently returns zeros. See the
+# "Original Experiment: Notes and Results" section of CS535_README.md.
+#
+# This file deliberately does NOT contain torch/torchvision or the git+ packages, because
+# they must be installed separately and in order. Full sequence:
+#
+#   conda create -n themestation python=3.10     # single '=' -- '==3.10' pins 3.10.0
+#   conda activate themestation
+#   conda install -y pip
+#   conda install -y -c conda-forge libxcrypt    # crypt.h, needed to build pysdf
+#   conda install -y -c nvidia cuda-toolkit=12.8 # nvcc that can target sm_120
+#
+#   export CUDA_HOME=$CONDA_PREFIX
+#   export PATH=$CONDA_PREFIX/bin:$PATH
+#   export CPATH=$CONDA_PREFIX/targets/x86_64-linux/include${CPATH:+:$CPATH}
+#   export TORCH_CUDA_ARCH_LIST="12.0"
+#
+#   python -m pip install --index-url https://download.pytorch.org/whl/cu128 \
+#       torch==2.7.1 torchvision==0.22.1
+#   python -m pip install -r requirements-blackwell.txt
+#   python -m pip install --no-build-isolation \
+#       "git+https://github.com/openai/CLIP.git" \
+#       "git+https://github.com/ashawkey/envlight.git" \
+#       "git+https://github.com/NVlabs/nvdiffrast.git"
+#   git clone --recursive https://github.com/NVlabs/tiny-cuda-nn.git
+#   TCNN_CUDA_ARCHITECTURES=120 MAX_JOBS=8 \
+#       python -m pip install --no-build-isolation ./tiny-cuda-nn/bindings/torch
+#
+# NOTE: xformers is intentionally absent. xformers 0.0.31 (the torch-2.7.1 build) dispatches
+# the Hopper FlashAttention kernel on Blackwell and hard-aborts the process with
+# "CUDA error ... flash_fwd_launch_template.h:188: invalid argument". It must NOT be
+# installed, and Wonder3D/configs/mvdiffusion-joint-ortho-6views.yaml must set
+# enable_xformers_memory_efficient_attention: false. torch 2.7 uses native SDPA anyway.
+
+# --- pins that differ from the upstream requirements.txt ---------------------
+setuptools<81           # >=81 dropped pkg_resources, which pytorch-lightning 2.0.0 and
+                        # tiny-cuda-nn's setup.py both import
+numpy<2                 # pytorch-lightning 2.0.0 uses np.Inf, removed in NumPy 2.0
+opencv-python<4.10      # OpenCV 5 requires numpy>=2
+opencv-python-headless<4.10
+libigl==2.5.1           # 2.6 dropped fast_winding_number_for_meshes / point_mesh_squared_distance
+                        # / read_obj, which threestudio/utils/ops.py imports
+huggingface_hub==0.25.2 # diffusers 0.19.3 imports cached_download, removed in hub 0.26
+triton==3.3.1           # required by torch 2.7.1 (upstream pins 2.1.0)
+onnxruntime             # rembg does not pull its own runtime
+
+# --- unchanged from the upstream requirements.txt ----------------------------
+pytorch-lightning==2.0.0
+omegaconf==2.3.0
+jaxtyping
+typeguard
+diffusers[torch]==0.19.3
+transformers==4.28.1
+accelerate==0.24.1
+tensorboard
+matplotlib
+imageio>=2.28.0
+imageio[ffmpeg]
+xatlas
+trimesh[easy]
+networkx
+pysdf
+PyMCubes
+wandb
+gradio
+torchmetrics==1.2.0
+bitsandbytes==0.38.1
+sentencepiece
+safetensors
+einops
+kornia
+taming-transformers-rom1504
+controlnet_aux
+ftfy==6.1.1
+rembg
+lpips==0.1.4
+torch-efficient-distloss==0.1.3
+nerfacc==0.5.2

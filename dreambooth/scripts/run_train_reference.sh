@@ -19,7 +19,7 @@ num_ref_imgs=30
 
 INSTANCE_DIR="../data/reference_models/renderings/elevation_"$elevation"/"$obj_name_no_id"" # edit this line
 
-MODEL_NAME="stabilityai/stable-diffusion-2-1-base"
+MODEL_NAME="sd2-community/stable-diffusion-2-1-base"
 accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $PORT --num_processes 1 --gpu_ids $5 train_dreambooth.py \
   --pretrained_model_name_or_path=$MODEL_NAME  \
   --instance_data_dir=$INSTANCE_DIR \
@@ -33,6 +33,7 @@ accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $
   --lr_warmup_steps=0 \
   --max_train_steps=150 \
   --train_text_encoder \
+  --gradient_checkpointing \
   --checkpointing_steps=150 \
   --pseudo_data_dir=$PSEUDO_IMG_DIR \
   --variation_data_dir=$VAR_IMG_DIR \

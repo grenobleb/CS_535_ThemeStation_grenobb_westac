@@ -1,3 +1,5 @@
+import os
+
 import torch
 import torch.nn as nn
 from loss.vgg import VGG19
@@ -101,11 +103,25 @@ class ContextualLoss(nn.Module):
     """
 
     def __init__(
-        self, band_width=0.5, loss_type="cosine", use_vgg=True, vgg_layer="relu3_4"
+        self,
+        band_width=0.5,
+        loss_type="cosine",
+        use_vgg=True,
+        vgg_layer="relu3_4",
+        max_feature_size=int(os.environ.get("THEMESTATION_CX_MAX_FEATURE_SIZE", 64)),
     ):
         super(ContextualLoss, self).__init__()
 
         self.band_width = band_width
+        # CS535 fork: contextual loss builds an (N, H*W, H*W) distance matrix. At the
+        # configured 512x512 render size the VGG relu3_4 map is 128x128, so H*W = 16384
+        # and each intermediate is 16384^2 * 4 B = 1.07 GB -- and contextual_loss()
+        # allocates several of them AND autograd keeps them for the backward pass. That
+        # is ~8-10 GB and it is what makes Stage II OOM on a 24 GB card.
+        # Capping the feature map to 64x64 (H*W = 4096 -> 67 MB per intermediate) is what
+        # standard Contextual-Loss implementations do for this exact reason.
+        # Set THEMESTATION_CX_MAX_FEATURE_SIZE=0 to restore the original behaviour.
+        self.max_feature_size = max_feature_size
 
         if use_vgg:
             print("use_vgg:", use_vgg)
@@ -136,5 +152,12 @@ class ContextualLoss(nn.Module):
             # picking up vgg feature maps
             x = getattr(self.vgg_model(x), self.vgg_layer)
             y = getattr(self.vgg_model(y), self.vgg_layer)
+
+        # CS535 fork: see __init__ -- bound the quadratic (H*W)^2 distance matrix.
+        m = getattr(self, "max_feature_size", 0)
+        if m and (x.shape[-2] > m or x.shape[-1] > m):
+            x = F.adaptive_avg_pool2d(x, (m, m))
+        if m and (y.shape[-2] > m or y.shape[-1] > m):
+            y = F.adaptive_avg_pool2d(y, (m, m))
 
         return contextual_loss(x, y, self.band_width)

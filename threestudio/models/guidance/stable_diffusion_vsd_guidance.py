@@ -12,7 +12,10 @@ from diffusers import (
     UNet2DConditionModel,
 )
 from diffusers.loaders import AttnProcsLayers
-from diffusers.models.attention_processor import LoRAAttnProcessor
+from diffusers.models.attention_processor import (
+    LoRAAttnProcessor,
+    LoRAAttnProcessor2_0,
+)
 from diffusers.models.embeddings import TimestepEmbedding
 from diffusers.utils.import_utils import is_xformers_available
 from transformers import CLIPTextModel
@@ -38,8 +41,8 @@ class ToWeightsDType(nn.Module):
 class StableDiffusionVSDGuidance(BaseModule):
     @dataclass
     class Config(BaseModule.Config):
-        pretrained_model_name_or_path: str = "stabilityai/stable-diffusion-2-1-base"
-        pretrained_model_name_or_path_lora: str = "stabilityai/stable-diffusion-2-1"
+        pretrained_model_name_or_path: str = "sd2-community/stable-diffusion-2-1-base"
+        pretrained_model_name_or_path_lora: str = "nlightcho/stable-diffusion-2-1"
         dreambooth_ckpt_path: str = ""
         enable_memory_efficient_attention: bool = False
         enable_sequential_cpu_offload: bool = False
@@ -173,7 +176,16 @@ class StableDiffusionVSDGuidance(BaseModule):
                 block_id = int(name[len("down_blocks.")])
                 hidden_size = self.unet_lora.config.block_out_channels[block_id]
 
-            lora_attn_procs[name] = LoRAAttnProcessor(
+            # CS535 fork: LoRAAttnProcessor uses the legacy get_attention_scores path,
+            # which materialises the full [b*heads, q, k] attention matrix and OOMs on a
+            # 24 GB card. LoRAAttnProcessor2_0 is the SDPA version: identical constructor
+            # signature and identical LoRA state_dict keys, so it is a drop-in swap.
+            lora_processor_cls = (
+                LoRAAttnProcessor2_0
+                if hasattr(F, "scaled_dot_product_attention")
+                else LoRAAttnProcessor
+            )
+            lora_attn_procs[name] = lora_processor_cls(
                 hidden_size=hidden_size, cross_attention_dim=cross_attention_dim
             )
 
@@ -228,7 +240,14 @@ class StableDiffusionVSDGuidance(BaseModule):
 
             threestudio.info(f'Load pretrained dreambooth ckpt.unet.........')
 
-            unet = UNet2DConditionModel.from_pretrained(f'{ckpt_path}/unet')
+            # CS535 fork: must load the dreambooth unet in the pipeline's dtype.
+            # from_pretrained(..., unet=unet, torch_dtype=...) does NOT cast a module
+            # passed in by the caller, so with half_precision_weights=true this unet
+            # stayed fp32 and the forward pass died with
+            # "mat1 and mat2 must have the same dtype, but got Half and Float".
+            unet = UNet2DConditionModel.from_pretrained(
+                f'{ckpt_path}/unet', torch_dtype=self.weights_dtype
+            )
             
             pipe = StableDiffusionPipeline.from_pretrained(
                     pretrained_model_name_or_path,

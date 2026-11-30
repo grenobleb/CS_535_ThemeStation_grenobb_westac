@@ -40,7 +40,7 @@ for strength in strength_list:
         # fixed code
         ckpt_path = f"./ckpt/base_model/{model_tag}"
         # ckpt_path = f"./ckpt/camera_ckpt_init{train_step}{lr}{bs}/{model_tag}"
-        model_id = "stabilityai/stable-diffusion-2-1-base"
+        model_id = "sd2-community/stable-diffusion-2-1-base"
 
         unet = UNet2DConditionModel.from_pretrained(f"{ckpt_path}/unet")
 

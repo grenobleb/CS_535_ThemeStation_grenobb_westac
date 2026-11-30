@@ -10,7 +10,7 @@ INSTANCE_DIR="./data/img2img_20views/"$obj_name"_text/checkpoint-"$init_train_st
 OUTPUT_DIR="./ckpt/base_model/"$obj_name"_text"
 VAR_IMG_DIR="./data/data_rgb/"$obj_name""
 
-MODEL_NAME="stabilityai/stable-diffusion-2-1-base"
+MODEL_NAME="sd2-community/stable-diffusion-2-1-base"
 accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $PORT --num_processes 1 --gpu_ids $4 train_dreambooth.py \
   --pretrained_model_name_or_path=$MODEL_NAME  \
   --instance_data_dir=$INSTANCE_DIR \
@@ -25,6 +25,7 @@ accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $
   --lr_warmup_steps=0 \
   --max_train_steps="$base_train_steps" \
   --train_text_encoder \
+  --gradient_checkpointing \
   --checkpointing_steps="$init_train_steps" \
   --resume_from_checkpoint="./ckpt/base_model/"$obj_name"_text/checkpoint-"$init_train_steps"" \
   --seed=$7 \
