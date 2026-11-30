@@ -91,7 +91,7 @@ system:
 
   prompt_processor_type: "stable-diffusion-prompt-processor"
   prompt_processor:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
     dreambooth_ckpt_path: ""
     use_cache: false
     prompt: ???
@@ -99,7 +99,7 @@ system:
     back_threshold: 30.
 
   prompt_norm_processor:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
     dreambooth_ckpt_path: ""
     use_cache: false
     prompt: ???
@@ -107,7 +107,7 @@ system:
     back_threshold: 30.  
 
   ref_prompt_processor:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
     dreambooth_ckpt_path: ""
     use_cache: false
     prompt: ???
@@ -115,7 +115,7 @@ system:
     back_threshold: 30.
 
   ref_prompt_norm_processor:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
     dreambooth_ckpt_path: ""
     use_cache: false
     prompt: ???
@@ -124,10 +124,10 @@ system:
 
   guidance_type: "stable-diffusion-vsd-guidance"
   guidance:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
-    pretrained_model_name_or_path_lora: "stabilityai/stable-diffusion-2-1"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path_lora: "nlightcho/stable-diffusion-2-1"
     dreambooth_ckpt_path: ""
-    half_precision_weights: false
+    half_precision_weights: true   # CS535 fork: fp32 needs >24GB VRAM; true is threestudio's own default
     use_camera_embedding: false
     guidance_scale: 7.5
     min_step_percent: [5000, 0.5, 0.6, 5001] # default: 0.02
@@ -135,20 +135,20 @@ system:
 
 
   ref_guidance:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
-    pretrained_model_name_or_path_lora: "stabilityai/stable-diffusion-2-1"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path_lora: "nlightcho/stable-diffusion-2-1"
     dreambooth_ckpt_path: ""
-    half_precision_weights: false
+    half_precision_weights: true   # CS535 fork: fp32 needs >24GB VRAM; true is threestudio's own default
     use_camera_embedding: false
     guidance_scale: 7.5
     min_step_percent: [5000, 0.1, 0.02, 5001] # default: 0.02
     max_step_percent: [5000, 0.25, 0.15, 5001] # 0.5, 0.4 #[5000, 0.8, 0.5, 5001] # default: [5000, 0.98, 0.5, 5001] annealed to 0.5 after 5000 steps
 
   ref_norm_guidance:
-    pretrained_model_name_or_path: "stabilityai/stable-diffusion-2-1-base"
-    pretrained_model_name_or_path_lora: "stabilityai/stable-diffusion-2-1"
+    pretrained_model_name_or_path: "sd2-community/stable-diffusion-2-1-base"
+    pretrained_model_name_or_path_lora: "nlightcho/stable-diffusion-2-1"
     dreambooth_ckpt_path: ""
-    half_precision_weights: false
+    half_precision_weights: true   # CS535 fork: fp32 needs >24GB VRAM; true is threestudio's own default
     use_camera_embedding: false
     guidance_scale: 7.5
     min_step_percent: [5000, 0.1, 0.02, 5001] # default: 0.02
