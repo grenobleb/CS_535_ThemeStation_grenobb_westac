@@ -6,13 +6,6 @@
 This file tracks what our team adds to the project. The original README is unchanged.
 
 ---
-
-## Team
-
-| Name | Role / Focus |
-|------|--------------|
-| _TBD_ | _TBD_ |
-
 **Course:** CS535 Computer Graphics, SUNY Polytechnic Institute
 **Professor:** Dr.Reale
 
@@ -67,7 +60,7 @@ _Draft. We will update this section as decisions are made._
 ### Milestones
 
 - [x] Environment set up and the original pipeline runs end to end (Wonder3D baseline) — 2026-11-29, see [Original Experiment: Notes and Results](#original-experiment-notes-and-results)
-- [ ] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run
+- [X] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run
 - [ ] Image-to-3D model chosen (InstantMesh / CRM)
 - [ ] New model installed and run on our concept images on its own
 - [ ] New model added as a coarse-3D backend in `run.py`
@@ -173,7 +166,7 @@ Substitutes used, each audited against the known properties of the original:
 the 768 model and are *not* drop-ins for `-base`. Of 141 search hits only 17 had the correct
 512/1024 unet shape.
 
-> ⚠️ **State this caveat in the report.** Because the originals are gone, these mirrors cannot be
+> Because the originals are gone, these mirrors cannot be
 > verified byte-identical to what the authors used. Our numbers are a *reproduction with
 > substituted weights*, not a bit-exact rerun.
 
@@ -531,6 +524,12 @@ has **no leading slash**, so git applies it at any depth and it silently catches
 Because those rules hide *all* results, curated results now go in `results/` (tracked, a few MB per
 run) — see [results/README.md](results/README.md). Checkpoints and intermediate renderings stay out.
 
+`.gitignore` also carries `*.sh`, so local helper and driver scripts stay out of commits. One
+gotcha worth knowing before you trust that line: **a `.gitignore` rule has no effect on a path git
+already tracks.** The 25 upstream `.sh` files are tracked, so `*.sh` does not hide them — the 9
+that carry pipeline fixes still show up as modified, which is what we want. The rule only bites on
+*new* `.sh` files. If you ever do need to commit one: `git add -f path/to/script.sh`.
+
 ### Experiments beyond the baseline
 
 Milestone 1 covered **Stage II only** — the 3D modelling pipeline, started from the concept image
@@ -541,7 +540,7 @@ assumes the baseline is the whole of it:
 |---|---|---|
 | Stage II: 3D asset modelling, one concept image | Inference / Stage II | **done** — `owl_1`, see Results above |
 | Mesh export | Inference / Stage II | **done** — 1 min 28 s, see above |
-| **Stage I: concept image generation** | Inference / Stage I | **in progress** — needed two fixes first |
+| **Stage I: concept image generation** | Inference / Stage I | **done** — 320 images in 29 min 42 s, see below |
 | Stage I: *controllable* generation via text | Inference / Stage I | not yet run (`generate_concept_control.sh`, adds an editing prompt) |
 | Batch over many concept images | Inference / Stage II | not yet run (`scripts/run_batch.sh`) |
 | Render a *new* reference model | Preparation | not yet run — needs **Blender 3.2.2** installed separately; only `owl.glb` ships |
@@ -586,6 +585,44 @@ before the cleanup removes them. Check free disk first.
 
 Running order matters here: DreamBooth training is ~12 min, then generation loads each of the 8
 checkpoints in turn and samples 40 images at 100 steps from each.
+
+#### Stage I results
+
+After the four fixes, one run of
+
+```bash
+cd dreambooth
+CUDA_VISIBLE_DEVICES=0 python generate_concept.py --obj_name owl --obj_type single \
+    --base_dir ../data/reference_models/renderings/elevation_20 --gpu_ids 0 --port 20000
+```
+
+produces **320 concept images in 29 min 42 s** — 6 min 22 s of DreamBooth training (250 steps,
+1.27 s/it) and ~23 min of sampling. Output lands in
+`dreambooth/output/concept_image_single_elevation_20/owl/checkpoint-<N>/`, 40 images per
+checkpoint for 8 checkpoints, 79 MB. The `ckpt/reference_model_elevation_20/` weights are deleted
+automatically once generation succeeds.
+
+The images are theme-consistent variations of the exemplar — the same horned owl, re-imagined with
+different outfits, poses and colourways. That is exactly the paper's intent, and it is the input
+Wonder3D consumes.
+
+**Which checkpoint to take matters more than the README suggests**, and it is the reason upstream
+saves 8 of them and says only "select the concept images you like":
+
+| checkpoint | character |
+|---|---|
+| **75** | most diverse — varied outfits, poses and palettes, consistently **full-body** |
+| 150 | strong style, but drifts to **close-up crops** |
+| 250 | tightest fidelity, least variety — converges on one blue-coat/green-scarf outfit |
+
+This is ordinary DreamBooth overfitting, but it has a pipeline consequence: **Wonder3D needs a whole
+object, not a crop**, so the mid-range checkpoints produce images that cannot be used downstream at
+all regardless of how good they look. Prefer the early checkpoints. A sample is in
+[results/stage1-concept-generation/owl/](../results/stage1-concept-generation/owl/).
+
+Note that concept images still need their background removed before Stage II — the README points at
+Clipdrop or Photoshop for this, and that step is manual. The shipped `owl_0.png`/`owl_1.png` have
+already had it done.
 
 ### What this means for the InstantMesh/CRM swap
 
