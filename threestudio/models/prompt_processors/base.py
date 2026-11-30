@@ -443,7 +443,7 @@ class PromptProcessor(BaseObject):
             raise FileNotFoundError(
                 f"Text embedding file {cache_path} for model {self.cfg.pretrained_model_name_or_path} and prompt [{prompt}] not found."
             )
-        return torch.load(cache_path, map_location=self.device)
+        return torch.load(cache_path, map_location=self.device, weights_only=False)  # CS535 fork: torch>=2.6 default
 
     def preprocess_prompt(self, prompt: str) -> str:
         if prompt.startswith("lib:"):
