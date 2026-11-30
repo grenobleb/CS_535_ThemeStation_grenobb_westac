@@ -251,3 +251,19 @@ data/reference_models/renderings/*/*_[0-9]*/
 # else the pipeline emits is already covered: the "outputs*" rule above has no
 # leading slash, so it matches outputs/, outputs_video/ and dreambooth/outputs/
 # at any depth.
+
+# ----------------------------------------------------------------------------
+# CS535 fork: shell scripts
+# ----------------------------------------------------------------------------
+# Local helper/driver scripts are scratch work and should not be committed.
+#
+# IMPORTANT, so nobody is surprised later: a .gitignore rule only applies to
+# paths git is NOT already tracking. The 25 upstream .sh files under scripts/,
+# dreambooth/scripts/, Wonder3D/ etc. are tracked, so this rule does NOT and
+# CANNOT hide them -- they still show up as modified when edited, which is what
+# we want, because 9 of them carry the fixes that make the pipeline run at all.
+# This rule therefore only affects NEW .sh files, which is exactly the clutter
+# we were trying to keep out of commits.
+#
+# If a new .sh ever does need to be committed:  git add -f path/to/script.sh
+*.sh
