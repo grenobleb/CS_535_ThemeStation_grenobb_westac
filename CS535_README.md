@@ -60,9 +60,8 @@ _Draft. We will update this section as decisions are made._
 ### Milestones
 
 - [x] Environment set up and the original pipeline runs end to end (Wonder3D baseline) — 2026-11-29, see [Original Experiment: Notes and Results](#original-experiment-notes-and-results)
-- [X] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run
-- [ ] Image-to-3D model chosen (InstantMesh / CRM)
-- [ ] New model installed and run on our concept images on its own
+- [X] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run if time allows
+- [ ] New model installed and run on our concept images on its own - Using Instant Mesh
 - [ ] New model added as a coarse-3D backend in `run.py`
 - [ ] Stage II accepts the new initial 3D (Option A or B above)
 - [ ] Rendering / DreamBooth steps work with the new initial 3D
