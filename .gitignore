@@ -233,3 +233,21 @@ dreambooth/data
 dreambooth/ckpt
 dreambooth/dummy_ckpt
 dreambooth/output
+# ============================================================================
+# CS535 fork: generated data
+# ----------------------------------------------------------------------------
+# Stage III copies the SHIPPED reference renderings into a NEW per-concept-image
+# directory and adds the Wonder3D views and img2img pseudo-views to it.
+#
+#   data/reference_models/renderings/<elev>/owl/      <- SHIPPED INPUT, tracked
+#   data/reference_models/renderings/<elev>/owl_1/    <- GENERATED, ignore
+#
+# Shipped dirs are named after the reference model ("owl"); generated ones after
+# the concept image ("owl_1"), i.e. <reference>_<index>. The trailing index is
+# the only thing telling them apart, so match on it and nothing else.
+data/reference_models/renderings/*/*_[0-9]*/
+
+# Curated results ARE meant to be committed - see results/README.md. Everything
+# else the pipeline emits is already covered: the "outputs*" rule above has no
+# leading slash, so it matches outputs/, outputs_video/ and dreambooth/outputs/
+# at any depth.
