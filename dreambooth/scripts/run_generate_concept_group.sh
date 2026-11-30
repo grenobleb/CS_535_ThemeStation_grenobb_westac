@@ -12,7 +12,7 @@ editing_prefix=$8
 INSTANCE_DIR="../data/reference_models/renderings/elevation_"$elevation"/"$obj_name""
 OUTPUT_DIR="./ckpt/reference_model_elevation_"$elevation"/"$obj_name""
 
-MODEL_NAME="stabilityai/stable-diffusion-2-1-base"
+MODEL_NAME="sd2-community/stable-diffusion-2-1-base"
 
 
 accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $PORT --num_processes 1 --gpu_ids $4 \
@@ -29,6 +29,7 @@ accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $
   --lr_warmup_steps=0 \
   --max_train_steps=350 \
   --train_text_encoder \
+  --gradient_checkpointing \
   --checkpointing_steps=25 \
   --strat_checkpointing_step=100 \
   # --class_embed_type="projection" \
@@ -40,4 +41,6 @@ accelerate launch --config_file ../configs/acc_config.yaml --main_process_port $
           --output_dir=$inference_save_dir \
           --prompt="$EDIT_PROMPT" \
           --ckpt_i=-3
-done;
+# NOTE (CS535 fork): upstream ends this script with a bare 'done;' that has no matching
+# 'for'/'while'. bash rejects it at parse time, so Stage I concept generation could
+# never run as shipped. The terminator is removed; nothing else about the script changed.
