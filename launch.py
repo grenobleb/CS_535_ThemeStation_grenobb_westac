@@ -39,6 +39,40 @@ class ColoredFilter(logging.Filter):
         return True
 
 
+@contextlib.contextmanager
+def _torch_load_full_checkpoints():
+    """Restore the pre-2.6 ``torch.load`` default for the duration of the block.
+
+    CS535 fork. ``--export`` is the one path where PyTorch Lightning loads the
+    checkpoint itself (``trainer.predict(ckpt_path=...)`` -> ``cloud_io._load``)
+    instead of going through ``threestudio.utils.misc.load_module_weights``, so
+    the explicit ``weights_only=False`` used at our own call sites never applies.
+
+    torch >= 2.6 defaults to ``weights_only=True``, which refuses these files
+    because threestudio embeds the OmegaConf config in the checkpoint. The
+    allowlist alternative (``add_safe_globals``) needs 19 entries here, and one
+    of them is ``getattr`` -- allowing that gives up exactly the property
+    ``weights_only`` exists to provide, so it would be security theatre. These
+    checkpoints are produced by this pipeline on this machine; load them in full
+    and keep the narrow scope instead.
+    """
+    # torch is imported inside main() (after the CUDA env vars are set), so it is
+    # not a module-level name here; import it locally rather than relying on one.
+    import torch
+
+    original = torch.load
+
+    def _load(*args, **kwargs):
+        kwargs.setdefault("weights_only", False)
+        return original(*args, **kwargs)
+
+    torch.load = _load
+    try:
+        yield
+    finally:
+        torch.load = original
+
+
 def main(args, extras) -> None:
     # set CUDA_VISIBLE_DEVICES if needed, then import pytorch-lightning
     os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
@@ -174,7 +208,7 @@ def main(args, extras) -> None:
     def set_system_status(system: BaseSystem, ckpt_path: Optional[str]):
         if ckpt_path is None:
             return
-        ckpt = torch.load(ckpt_path, map_location="cpu")
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)  # CS535 fork: torch>=2.6 default
         system.set_resume_status(ckpt["epoch"], ckpt["global_step"])
 
     if args.train:
@@ -193,7 +227,8 @@ def main(args, extras) -> None:
         trainer.test(system, datamodule=dm, ckpt_path=cfg.resume)
     elif args.export:
         set_system_status(system, cfg.resume)
-        trainer.predict(system, datamodule=dm, ckpt_path=cfg.resume)
+        with _torch_load_full_checkpoints():
+            trainer.predict(system, datamodule=dm, ckpt_path=cfg.resume)
 
 
 if __name__ == "__main__":
