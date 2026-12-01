@@ -1,0 +1,9 @@
+RUN PID 188452 EXITED at 2026-12-01T14:30:25-05:00
+total 483600
+drwxrwxr-x 2 aubuntu aubuntu      4096 Dec  1 14:28 .
+drwxrwxr-x 8 aubuntu aubuntu      4096 Dec  1 12:36 ..
+-rw-rw-r-- 1 aubuntu aubuntu 247597829 Dec  1 14:28 epoch=0-step=5000.ckpt
+-rw-rw-r-- 1 aubuntu aubuntu 247597829 Dec  1 14:28 last.ckpt
+outputs/instantmesh/owl_1/save/it5000-export
+
+[exited with code 0]
