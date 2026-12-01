@@ -52,6 +52,12 @@ _Draft. We will update this section as decisions are made._
    - **Option B: fit a Wonder3D-compatible checkpoint from the mesh.** Train a short instant-nsr-pl / threestudio stage on renders of the InstantMesh/CRM mesh so the rest of the pipeline stays unchanged.
 
    _Evidence from milestone 3 (2026-11-30):_ InstantMesh emits a real mesh **plus a baked UV texture map**, which Option A can consume directly via `shape_init`, whereas Option B would discard that texture and spend training time rebuilding it. That leans Option A. It is not settled, because Option A does not inherit texture the way `geometry_convert_inherit_texture: true` does from a checkpoint, and the `on_fit_start()` guard still has to be dealt with either way.
+
+   > **Decided 2026-11-30: Option B.** The lean above is **wrong**, and reading
+   > `threestudio/systems/base.py:261-350` is what reversed it: Stage II restores colour from the
+   > checkpoint's `model.texture` prefix via `material_convert_from`, which `shape_init` does not
+   > provide, so Option A is the option that throws the texture away. Full reasoning in
+   > [Milestone 4](#milestone-4--instantmesh-as-a-coarse-3d-backend).
 4. **Update the rendering scripts** that read the coarse 3D (`run_coarse3d_video.sh`, `run_render_init_images.sh`) so the DreamBooth concept-prior step still gets its random views.
 5. **Evaluate:** run the same concept images and reference models through the Wonder3D baseline and the new backend, then compare initial-3D quality, final-3D quality and runtime.
 
@@ -64,8 +70,8 @@ _Draft. We will update this section as decisions are made._
 - [x] Environment set up and the original pipeline runs end to end (Wonder3D baseline) — 2026-11-29, see [Original Experiment: Notes and Results](#original-experiment-notes-and-results)
 - [X] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run if time allows
 - [x] New model installed and run on our concept images on its own - Using Instant Mesh — 2026-11-30, both owls in 69 s, see [Milestone 3 — InstantMesh standalone](#milestone-3--instantmesh-standalone)
-- [ ] New model added as a coarse-3D backend in `run.py`
-- [ ] Stage II accepts the new initial 3D (Option A or B above)
+- [x] New model added as a coarse-3D backend in `run.py` — 2026-11-30, `--coarse_3d_backend {wonder3d,instantmesh}`, see [Milestone 4 — InstantMesh as a coarse-3D backend](#milestone-4--instantmesh-as-a-coarse-3d-backend)
+- [ ] Stage II accepts the new initial 3D (~~Option A or B above~~ — **Option B chosen**; milestone 4 produces a checkpoint whose state dict is structurally identical to the baseline's, but Stage II has not yet been *run* against it. That is milestone 7.)
 - [ ] Rendering / DreamBooth steps work with the new initial 3D
 - [ ] Full pipeline runs end to end with the new backend
 - [ ] Comparison against the Wonder3D baseline (qualitative + runtime)
@@ -74,7 +80,7 @@ _Draft. We will update this section as decisions are made._
 
 ## Notes & Known Issues
 
-- **Possible path mismatch in the original code:** the "skip if coarse 3D exists" check at [run.py:79](run.py#L79) builds the path without `{suffix}`, but the paths at lines 93, 118 and 211 include it. For concept images named `*_clipdrop-background-removal.png`, the check may never find the existing checkpoint. We may fix this while reworking the step.
+- ~~**Possible path mismatch in the original code:** the "skip if coarse 3D exists" check at [run.py:79](run.py#L79) builds the path without `{suffix}`, but the paths at lines 93, 118 and 211 include it. For concept images named `*_clipdrop-background-removal.png`, the check may never find the existing checkpoint. We may fix this while reworking the step.~~ **Fixed in milestone 4:** every site now goes through the single `coarse3d_ckpt_path(obj_name, suffix, backend)` helper, so the skip-check and the consumers can no longer disagree.
 - Hardware / environment notes: see [Original Experiment: Notes and Results](#original-experiment-notes-and-results) below (RTX 5090 Laptop 24 GB / `sm_120`, Ubuntu 24.04, torch 2.7.1+cu128, CUDA 12.8 toolkit in-env).
 
 ---
@@ -866,6 +872,11 @@ That points at Option A, but it is not settled: Option A does not inherit textur
 `ThemeStation.on_fit_start()` still raises `"not implemented error"` when `shape_init` is set
 ([themestation.py:98-102](threestudio/systems/themestation.py#L98-L102)). Milestone 4 decides.
 
+> **Milestone 4 decided: Option B**, and the reasoning above has the sign backwards. `shape_init`
+> initialises geometry only; the texture Stage II inherits comes from a *second* conversion of the
+> same checkpoint. Under Option A the baked texture is the thing that gets discarded. See
+> [Milestone 4](#milestone-4--instantmesh-as-a-coarse-3d-backend).
+
 ### Reproducing this
 
 ```bash
@@ -902,6 +913,411 @@ Blocker-2 risks, not just the obvious two: `TencentARC/InstantMesh`, `sudo-ai/ze
 two were verified public and ungated on 2026-11-30; the other two downloaded successfully the
 same day. Milestone 1 lost three weight repos to removal, so archiving all four somewhere the
 team controls is worth doing before the report.
+
+---
+
+## Milestone 4 — InstantMesh as a coarse-3D backend
+
+> Run date: **2026-11-30**. Test case `owl_1`, mesh from milestone 3
+> (`InstantMesh/outputs/instant-mesh-large/meshes/owl_1.obj`). This milestone makes
+> `run.py --get_coarse_3d` able to produce its coarse-3D checkpoint from InstantMesh instead of
+> Wonder3D, **without changing anything downstream of it**. Stage II, the DSD configs and all
+> three render scripts are untouched. Artifacts in
+> [results/milestone4-instantmesh-coarse3d/](../results/milestone4-instantmesh-coarse3d/).
+
+### Headline
+
+`run.py` now takes `--coarse_3d_backend {wonder3d,instantmesh}`, defaulting to `wonder3d`, and the
+InstantMesh path produces a checkpoint that is **structurally identical** to the Wonder3D
+baseline's: same state-dict keys, same tensor shapes, 7 `model.geometry.*` and 6 `model.texture.*`
+entries, different weights. The two backends write to separate experiment directories, so the
+baseline milestone 8 needs for comparison is never overwritten.
+
+The approach is not the one the milestone-3 notes expected. **Reading the code reversed the
+decision**, and that reversal is the main intellectual content of this milestone.
+
+**This proves the mechanism on one asset. It is not a quality comparison** — that is milestone 8,
+and it needs the full pipeline, which milestone 7 has to deliver first.
+
+### Option A was the obvious approach, and the code rejected it
+
+The plan recorded in milestone 3 was Option A: hand threestudio the mesh directly with
+`shape_init: "mesh:<path>"`, which `threestudio/models/geometry/implicit_sdf.py` already
+implements in full, and delete the `raise Exception` guard at
+[themestation.py:98](threestudio/systems/themestation.py#L98). The argument was that InstantMesh's
+baked UV texture is its advantage over Wonder3D, and that Option B — refitting a NeuS from renders
+— would throw that texture away.
+
+[`threestudio/systems/base.py:261-350`](threestudio/systems/base.py#L261-L350) says the opposite.
+Stage II performs **two** conversions from the same instant-nsr-pl checkpoint, not one:
+
+| config key | state-dict prefix | what it restores |
+|---|---|---|
+| `geometry_convert_from` | `model.geometry` | the SDF hash encoding + MLP |
+| `material_convert_from` | `model.texture` | the `neural-radiance-material` colour field |
+
+[configs/theme-station-optimization.yaml](configs/theme-station-optimization.yaml) marks **both**
+required (`???`). `shape_init` satisfies neither. It fits an SDF to a mesh and says nothing at all
+about colour, so under Option A the material network would initialise randomly and **all of
+InstantMesh's baked texture would be discarded** — precisely the one thing InstantMesh does better
+than Wonder3D. Option A is rejected on merit, not on difficulty.
+
+So the chosen approach is Option B: render the InstantMesh mesh into the six-view orthographic
+directory that `instant-nsr-pl` already consumes, then run the **unchanged** fit on it.
+
+```
+concept image ──(instantmesh env)──> textured .obj + .mtl + 1024² texture .png
+                                          │
+                                          ▼
+                      (themestation env) ortho view renderer
+                                          │
+                        6 × {rgb, normals+mask, masked_colors}
+                                          ▼
+              instant-nsr-pl launch.py  ← UNCHANGED → epoch=0-step=5000.ckpt
+                                          ▼
+                       Stage II / DSD / configs  ← ALL UNCHANGED
+```
+
+**B is not a retreat to compatibility.** instant-nsr-pl currently fits six *independently sampled*
+diffusion images that disagree with each other, at 256×256, with *predicted* normals. Fed renders
+of a finished mesh it gets views that are mutually consistent by construction, at 1024×1024, with
+*exact* normals. Same container, strictly better contents. Compare
+`ortho_views_wonder3d_baseline.png` with `ortho_views_instantmesh_rz-90.png` in
+[results/milestone4-instantmesh-coarse3d/](../results/milestone4-instantmesh-coarse3d/): in the
+Wonder3D set the owl's tilt and proportions drift from view to view; in the rendered set every
+view is the same object.
+
+There is a third option, deliberately not taken. **Option C** would write the two state dicts
+directly — fit the SDF to the mesh's ground-truth SDF with `pysdf` (already a dependency, already
+used by `initialize_shape()`), and fit the colour MLP to texture samples. That removes the ~5 min
+fit entirely and is more faithful than fitting through renders. It is custom code written against
+two hard-coded state-dict prefixes, and it is only worth writing once there is a working
+end-to-end run to check it against. Revisit after milestone 7.
+
+### The frame conventions, measured rather than assumed
+
+The two systems do not agree about which way the subject faces, and neither documents it. Both
+were decoded from code on this machine.
+
+**Target frame** (Wonder3D / instant-nsr-pl), from
+`Wonder3D/instant-nsr-pl/datasets/fixed_poses/`. The pose files are OpenGL world→camera matrices;
+decoding camera centres as `C = -Rᵀt`:
+
+| pose file | camera centre | meaning |
+|---|---|---|
+| `000_front_RT.txt` | `(0, -1.3, 0)` | **front = −Y** |
+| `000_right_RT.txt` | `(+1.3, 0, 0)` | **right = +X** |
+
+so the target frame is **Z-up, front −Y, right +X** — the Blender/Objaverse convention.
+
+**Source frame** (InstantMesh), from
+[`InstantMesh/src/utils/camera_util.py:47-59`](InstantMesh/src/utils/camera_util.py#L47-L59):
+cameras are placed at `x = r·cos(az)·cos(el)`, `y = r·sin(az)·cos(el)`, `z = r·sin(el)` with
+`up_world = (0,0,1)`, and the six Zero123++ views run azimuth 30…330 relative to an input view at
+azimuth 0, which sits at `(+r, 0, 0)`. So InstantMesh is **Z-up, front +X**.
+
+Measuring `owl_1.obj` (42,962 verts) agrees that Z is the up axis:
+
+```
+axis 0 (X)  extent 1.157
+axis 1 (Y)  extent 1.236
+axis 2 (Z)  extent 1.997   ← the owl's height; the binding extent
+```
+
+Both frames are Z-up, so the correction is a single rotation about Z taking `+X → −Y`:
+**`Rz(-90°)`, i.e. `(x, y, z) → (y, -x, z)`.**
+
+### The rotation sign was settled by looking, not by reasoning
+
+`Rz(-90°)` and `Rz(+90°)` differ by 180°, and arguing about azimuth handedness does not
+distinguish them — it only produces a confident answer that is wrong half the time. We rendered
+`owl_1` at both signs and compared against the concept image. Both contact sheets are committed:
+
+- **`ortho_views_instantmesh_rz-90.png`** — the `front` view shows the owl's face, blue vest and
+  gold belt, matching `data/concept_images/elevation_20/owl_1.png`. **This is the sign we use.**
+- **`ortho_views_instantmesh_rz+90.png`** — the `front` view shows the owl's back, and the `back`
+  view shows its face. Clearly wrong.
+
+The `-90°` set is also internally consistent: in `right` the owl's face points to image-left, in
+`left` it points to image-right, which is what the `+X` and `−X` camera placements require.
+
+One trap worth recording, because an early draft of the design note fell into it: left and right
+**cannot** swap independently of front and back. That would be a reflection, and no rotation about
+Z produces one. A mirrored view set means a mirrored mesh — a different failure with a different
+cause. The only discriminator between the two candidate signs is front-versus-back identity.
+
+### Framing: the subject must span 1.5 world units
+
+`get_ortho_ray_directions_origins` in
+[`Wonder3D/instant-nsr-pl/models/ray_utils.py:25-37`](Wonder3D/instant-nsr-pl/models/ray_utils.py#L25-L37)
+builds ray origins as `((i/W) - 0.5) * 2`, so the orthographic frame spans exactly **2 world
+units**. Measuring the alpha bounding box of the Wonder3D baseline's own 256×256 views for `owl_1`:
+
+| view | alpha bbox | fraction of frame |
+|---|---|---|
+| front | x [64,191], y [32,223] | w 0.500, **h 0.750** |
+| right | x [71,192], y [32,222] | w 0.477, **h 0.746** |
+| back  | x [64,191], y [32,223] | w 0.500, **h 0.750** |
+
+192/256 = **0.750** — the `cropsize-192` convention the baseline's output directory is named
+after. Two world units × 0.750 means the subject must span **1.5 world units**, centred on the
+origin. For `owl_1` that is a scale of `1.5 / 1.997 = 0.751`.
+
+The renderer's `--verify` pass measures its own output: **0.7500 on all six views**.
+
+**0.75 is the owl's number, not a universal one.** `canonicalize_vertices` scales the *largest*
+bbox extent to 1.5, while the rendered height is the *Z* extent (world Z is every camera's up
+axis). Those coincide only for a taller-than-wide subject — the owl, whose Z extent of 1.997 is
+its largest. A wider-than-tall subject (this repo already has candidates, e.g.
+`data/concept_images/elevation_0/fantastical_diorama_{0,1}.png`) is scaled by its X or Y extent
+and *correctly* renders shorter. So `render_ortho_views` returns the fraction computed from the
+canonicalised mesh (`expected_height_fraction` = Z extent / 2 world units) and `--verify` checks
+against **that**, printing it as `expected height fraction:`. `verify_view_dir`'s 0.75 default is
+kept only for the baseline-framing case; an earlier version hard-coded it, which would have
+rejected a perfectly good render of a wide subject — and, because of the `run_bash` hazard below,
+reported that rejection as success.
+
+### Normals are stored in the *front* camera's frame, not each view's own
+
+`Wonder3D/instant-nsr-pl/datasets/ortho.py` loads normals with `normal_system='front'`. Working
+that through, for a PNG value `n_png` and the front pose's OpenGL rotation `R_front`:
+
+```
+n_world = R_frontᵀ · n_png      ⇒      n_png = R_front · n_world
+```
+
+The two OpenGL↔OpenCV `diag(1,-1,-1)` flips appear twice and cancel. So **every one of the six
+normal maps stores world normals rotated into the front camera's frame**, not into its own camera
+frame. This matches how Wonder3D's diffusion emits normals in a canonical frame, and it means the
+renderer must *not* write per-view camera-space normals. Getting this wrong produces a fit that
+converges to something plausible-looking and subtly wrong, which is the worst failure mode
+available.
+
+### What it produces, and what it cost
+
+There were **two** runs of `owl_1` on 2026-11-30, and the figures below name which one each came
+from, because they are not interchangeable:
+
+- **run 1** (≈20:59 → 21:08) — the first end-to-end run on this machine, i.e. a **cold** run:
+  `nerfacc`'s CUDA extensions had not been JIT-compiled yet.
+- **run 2** (≈21:25 → 21:30) — the VRAM re-measurement through
+  [`scripts/launch_vram_wrap.py`](scripts/launch_vram_wrap.py), same config, now **warm**: the JIT
+  output was cached from run 1.
+
+| | value | from | how measured |
+|---|---|---|---|
+| render resolution | **1024×1024** | both | — |
+| NeuS training (5000 it) | **4 min 52 s** (292 s) | run 1 | instant-nsr-pl's own progress bar, ~17 it/s |
+| whole script, **cold** | **8 min 58 s** (538 s) | run 1 | wall clock, `scripts/run_coarse3d_instantmesh.sh` |
+| whole script, **warm** | **328 s** | run 2 | wall clock around the launch and the `PEAK_` line |
+| first-run CUDA JIT cost | **≈3 min 30 s** (538 − 328 s) | difference | see the caveat below |
+| final test PSNR | **26.08** | run 1 | instant-nsr-pl's own test metric |
+| checkpoint keys | 7 `model.geometry.*`, 6 `model.texture.*` | run 1 | compared against the baseline ckpt |
+
+On the warm run the whole script costs about **36 s** more than the training itself: the render
+step plus process startup. **On a cold run it costs ~3.5 min more than that**, and that extra time
+is `nerfacc`/nvdiffrast JIT-compiling CUDA at import — the very thing reproduction blocker #1
+below is about. An earlier draft of this table paired run 1's fit time with run 2's script time and
+reported only the 36 s, which quietly deleted the cold-start cost from the writeup.
+
+Two caveats on the ≈210 s residual. Run 1's span was measured from the shell (render + verify +
+startup + 5000 it + test + mesh export), while run 2's was stamped around the launch and the
+`PEAK_` line, so it may exclude part of the trailing test/export; and the JIT compile was not
+timed in isolation. First-run JIT is the known dominant cause, not a fully attributed one. Anyone
+who needs the exact number should time `import nerfacc` with `~/.cache/torch_extensions` moved
+aside.
+
+Against the Wonder3D baseline's **67 s multi-view + ~6 min fit**, and milestone 3's **~35 s** for
+InstantMesh mesh generation, the two coarse-3D paths come out close to each other — and milestone 1
+already established that **Stage IV dominates end-to-end runtime by an order of magnitude**, so
+none of this moves the total much. Speed is not the argument for this backend; the quality of the
+mesh Stage IV starts from is, and that is milestone 8's to measure, not this one's.
+
+**The renders are 1024×1024 where Wonder3D's were 256×256.** 256 was Zero123++'s diffusion
+resolution, not a limit of instant-nsr-pl, and nothing in the fit cares. We take the higher
+resolution because it is free.
+
+The turntable (`turntable_coarse_instantmesh.mp4`, and `turntable_contact_sheet.png` for a view at
+a glance) shows an upright, closed, correctly proportioned and correctly oriented owl: face
+forward at 0°, blue vest and gold belt intact, silhouette clean from every angle. The back is a
+smooth featureless brown, which is what milestone 3 already measured in the InstantMesh mesh
+itself — the fit reproduced its input, which is the correct behaviour. Repairing that back is
+Stage II's job.
+
+### VRAM, and three things not to misread about it
+
+Measured with [`scripts/launch_vram_wrap.py`](scripts/launch_vram_wrap.py) (a sibling of milestone
+3's `instantmesh_vram_wrap.py`) reporting torch's counters in-process, alongside a whole-GPU
+`nvidia-smi` sampler at 1 s:
+
+| probe | peak | what it means |
+|---|---|---|
+| `torch.cuda.max_memory_allocated` | **2,772 MiB** | the actual live tensors |
+| `torch.cuda.max_memory_reserved` | **15,686 MiB** | the caching allocator's pool |
+| whole-GPU `nvidia-smi`, 1 s sampling | **≥ 15,607 MiB** | **a floor, not a peak** — see (a) |
+
+**(a) The `nvidia-smi` figure is a lower bound, and we can prove the sampler missed the peak.** It
+reads *below* torch's own reserved figure, which is impossible for a true whole-GPU peak: whole-GPU
+use must exceed reserved plus the CUDA context, which milestone 3 measured at 595 MiB on this
+machine. At 1 s sampling it simply did not catch the moment. Quote it as **"≥ 15,607 MiB, 1 s
+sampling, lower bound"** and nothing stronger.
+
+**(b) Comparing 15,686 MiB against this project's earlier ~21 GB figures is an assumption, not a
+measurement.** Nothing in this milestone establishes how those earlier figures were taken, so we
+cannot claim like-for-like. It *looks* like headroom. Do not write it up as headroom without
+re-measuring both with the same probe.
+
+**(c) The honest framing: reserved is the footprint on this card; allocated is the true need.** The
+5.7× ratio between them is caching-allocator growth driven by variable-size ray-sampling tensors,
+and the allocator grows to fill what is free — so reserved depends on how much memory was available
+and is an **upper bound** on what the run requires, not a requirement. Only 2.8 GiB of tensors are
+ever live, so a smaller card would plausibly still run this fit — but that is an inference from how
+the allocator behaves, not something we measured, and it should be tested before anyone relies on
+it.
+
+### Reproducing this
+
+```bash
+# 1. mesh (instantmesh env). ONE image, which is what run.py does -- InstantMesh accepts a
+#    directory too (milestone 3 passed one) and then generates a mesh for every image in it.
+cd InstantMesh && CUDA_VISIBLE_DEVICES=0 ~/miniforge3/envs/instantmesh/bin/python run.py \
+  configs/instant-mesh-large.yaml ../data/concept_images/elevation_20/owl_1.png \
+  --export_texmap        # run.py does not pass --save_video; add it if you want the preview
+
+# 2. render + fit (themestation env)
+#    NOTE: putting the env's bin FIRST on PATH is required, not cosmetic -- see below
+cd /path/to/repo
+PATH=~/miniforge3/envs/themestation/bin:$PATH PYTHON=python \
+  scripts/run_coarse3d_instantmesh.sh owl_1 0 30000 \
+  InstantMesh/outputs/instant-mesh-large/meshes/owl_1.obj
+
+#    Re-running this for a scene that has already been fitted REFUSES (exit 3) and tells you
+#    which exp dir to remove. Lightning does not overwrite an existing exp dir's checkpoint: a
+#    second fit lands as epoch=0-step=5000-v1.ckpt, which nothing reads, so an unguarded re-run
+#    would leave every consumer on the FIRST fit's geometry. The view directory, by contrast,
+#    is genuinely overwritten in place.
+
+# or through the pipeline driver, which does both (mesh generation included):
+python run.py --test_img_dir data/concept_images/elevation_20 --obj_name owl_1 \
+  --gpu_ids 0 --get_coarse_3d --coarse_3d_backend instantmesh \
+  --task_name demo --seed 42 --port 30000
+```
+
+The renderer is also runnable on its own, with no neural network loaded — though it still
+**requires a CUDA GPU**, because it rasterises with nvdiffrast (`RasterizeCudaContext`). It loads
+no model weights and needs ~nothing in VRAM, but it will not run on a CPU-only machine:
+
+```bash
+python scripts/instantmesh_ortho_views.py --obj <mesh.obj> --out-dir <dir> --verify
+# --resolution 1024, --z-rotation-deg -90 are the defaults
+```
+
+#### Three things that will block a reproduction
+
+1. **`nvcc` must be on `PATH`, and the env's must come first.** Setting `PYTHON=` alone is not
+   enough. `nerfacc` JIT-compiles CUDA at *import* time using the **first `nvcc` on `PATH`**, and
+   `/usr/bin/nvcc` on this machine rejects `compute_120` (Blackwell `sm_120`). The env's `bin`
+   directory has to lead `PATH` so the in-env CUDA 12.8 toolkit is the one found. This is the same
+   family of trap as the baseline's Blocker 3: it surfaces as a JIT compile failure during
+   `import`, nowhere near the code that caused it.
+
+2. **`scripts/run_coarse3d_instantmesh.sh` is git-ignored** by the bare `*.sh` rule at
+   `.gitignore:269`, so committing it needs `git add -f scripts/run_coarse3d_instantmesh.sh`. The
+   `.gitignore` already documents this escape hatch on the line above the rule; it is easy to miss
+   that a new script silently never got committed.
+
+3. **The InstantMesh mesh is not bit-reproducible, and seeding does not fix it.**
+   `InstantMesh/run.py` **does** seed — `--seed`, default 42, passed to `seed_everything` — yet
+   repeated runs produced meshes of different sizes: two runs of `owl_1` gave 5,609,376 B and
+   5,623,298 B. Since sampling *is* seeded, the residual non-determinism is
+   in the CUDA kernels, not in the noise. Anyone reproducing the milestone-8 comparison needs to
+   know that two runs of the "same" configuration do not give the same mesh, and therefore do not
+   give the same coarse-3D checkpoint. Compare distributions or fix a single mesh and reuse it;
+   do not expect byte equality.
+
+   (An earlier project note attributed this to Zero123++ "taking no seed". That was wrong — the
+   seed is there and is used.)
+
+#### A debugging hazard inherited from ThemeStation: `run_bash` ignores exit codes
+
+[`run_bash()` in run.py](run.py#L24-L40) `Popen`s the shell command, streams its output, and
+**never inspects `process.returncode`**. Every one of the eight pipeline stages goes through it, so
+**a stage that fails still gets its "… generated!" success line printed, and `run.py` moves on to
+the next stage.** Nothing in the pipeline distinguishes a completed stage from a crashed one; the
+only signal is the stage's own text in the log and whether its output file actually exists.
+
+This is not hypothetical — it is how a real defect in this milestone stayed invisible. `run.py`
+originally invoked `scripts/run_coarse3d_instantmesh.sh` with `sh`, and `/bin/sh` on this machine
+is **dash**, which rejects the script's `set -o pipefail`:
+
+```
+$ sh scripts/run_coarse3d_instantmesh.sh
+scripts/run_coarse3d_instantmesh.sh: 16: set: Illegal option -o pipefail
+```
+
+The script died in milliseconds, before even its usage check, and `run.py` printed
+`Coarse3D model of owl_1 generated!` and went on to render a video of a checkpoint that was never
+written. Fixed by invoking it with `bash` (the script's own shebang, and what the recipe above
+uses); `tests/test_instantmesh_ortho.py` now asserts on the composed command string, since a shell
+command assembled in Python is the one kind of code no import check or type checker catches.
+
+`run_bash` itself is **deliberately left alone**: making it raise on a non-zero exit would change
+the failure behaviour of all eight stages at once, well beyond this milestone's scope. It is
+recorded here instead, because anyone debugging this pipeline needs to know that *success messages
+mean nothing*. Check for the artifact, not for the message.
+
+### What this milestone deliberately does not do
+
+**Backend isolation stops at the coarse-3D stage.** The two backends get separate experiment
+directories (`mesh-ortho-{obj}` vs `mesh-ortho-instantmesh-{obj}`) via the new
+`coarse3d_ckpt_path(obj_name, suffix, backend)` helper in `run.py`, so the baseline checkpoint
+survives. Downstream, three things still collide between backends and **will overwrite each other**:
+
+- `outputs/rendered_init_images/{obj_name}/`
+- `outputs/coarse-3d-model-video/{obj_name}/` — the coarse-3D turntable, rendered right after the
+  fit at [run.py:147](run.py#L147), which passes a bare `obj_name`. (Task 4's manual run sidestepped
+  this by passing the tag `owl_1_instantmesh` by hand; `run.py` does not.)
+- the DreamBooth checkpoint directories
+
+All three are keyed on `obj_name` alone. **Deferred to milestone 7**, where the full pipeline runs
+and the problem actually bites.
+
+The tempting fix is an anti-goal: **do not tag `obj_name` with the backend.** `run.py` derives the
+DreamBooth prompt from it by stripping numeric segments
+(`" ".join(x for x in obj_name.split("_") if not x.isnumeric())`), so `owl_1_instantmesh` silently
+becomes the prompt *"a 3d model of sks owl instantmesh"*. The isolation has to happen in the output
+paths, not in the asset name.
+
+Two more things left alone on purpose:
+
+- **`datasets/ortho.py:189` hardcodes six `view_types`** although `fixed_poses/` ships **nine** —
+  there are `back_left`, `back_right` and `top` poses sitting unused. Our renderer could produce
+  all nine, and three extra consistent views (one of them from above, where single-image
+  reconstruction is weakest) is a real improvement. Not taken here because it modifies shared
+  baseline code, which would make the milestone-8 comparison no longer be against the baseline we
+  measured.
+- Stage II, `themestation.py:98`, the DSD configs and `implicit_sdf.py` are untouched. The whole
+  point of Option B is that they do not need to change.
+
+### Tests
+
+`tests/test_instantmesh_ortho.py` has **36 tests** covering the renderer's transform, framing and
+output layout, the shell command `run.py` composes for this backend, the `--coarse_3d_backend`
+default and its forwarding through `--run_batch`, and a `bash -n` parse of
+`scripts/run_coarse3d_instantmesh.sh`. The repo had no test infrastructure at all before this, so
+`conftest.py` and a `pytest<9` pin in `requirements-blackwell.txt` are new too. Neither conda env
+shipped `pytest`.
+
+**Run it from the repo root** — `FIXED_POSES` and the `scripts.` / `run` imports are resolved
+relative to the working directory (via `conftest.py`), so the suite is cwd-dependent:
+
+```bash
+cd /path/to/repo && python -m pytest tests/ -q
+```
+
+Tests needing a CUDA GPU skip without one; the nine that need the InstantMesh owl mesh skip when
+`InstantMesh/` (git-ignored) is absent, as on a fresh clone, and so does the checkpoint-contract
+test until the fit has been run.
 
 ---
 

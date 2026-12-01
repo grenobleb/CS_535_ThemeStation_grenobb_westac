@@ -104,3 +104,54 @@ all survive into the mesh — and the silhouette is clean from every angle. The 
 featureless brown surface, which is what single-image reconstruction gives you when the input
 only shows the front. That asymmetry is the thing to watch in milestone 4: it is exactly the
 deficit ThemeStation's Stage II is supposed to repair.
+
+---
+
+## `milestone4-instantmesh-coarse3d/`
+
+Milestone 4: **InstantMesh wired in as a coarse-3D backend**, producing the instant-nsr-pl
+checkpoint that Stage II consumes. Run on 2026-11-30 on `owl_1`, from the milestone-3 mesh
+`InstantMesh/outputs/instant-mesh-large/meshes/owl_1.obj`. The fit itself
+(`Wonder3D/instant-nsr-pl/launch.py`) is **unchanged** — only the views it is fed are new.
+
+Fit wall time 4 min 52 s, whole script 328 s, final test PSNR 26.08, renders at 1024×1024 where
+the Wonder3D baseline's were 256×256. Full notes, including why `shape_init` was rejected and the
+VRAM caveats, in
+[CS535_README.md](../CS535_README.md#milestone-4--instantmesh-as-a-coarse-3d-backend).
+
+| file | what it is |
+|---|---|
+| `turntable_contact_sheet.png` | 8 frames of the coarse-3D turntable at 45° steps, tiled 4×2 — each panel is the RGB render beside its normal map, angle-labelled. **The one file to look at first.** |
+| `turntable_coarse_instantmesh.mp4` | the full 180-frame turntable of the fitted coarse 3D, 30 fps, re-encoded from the PNGs |
+| `nsr_test_views_instantmesh.mp4` | instant-nsr-pl's own 6-view test render at step 5000 — **the direct counterpart of milestone 1's `turntable_coarse_stage2.mp4`**, so the two backends' coarse 3D can be compared frame for frame |
+| `ortho_views_instantmesh_rz-90.png` | the six orthographic views our renderer feeds the fit — **the chosen rotation sign.** `front` shows the owl's face, vest and belt, matching the concept image |
+| `ortho_views_instantmesh_rz+90.png` | the same six views at the *rejected* sign: `front` shows the owl's back and `back` shows its face. Kept because the pair **is** the evidence for the sign — neither sheet means anything alone |
+| `ortho_views_wonder3d_baseline.png` | the Wonder3D baseline's six diffusion views for the same asset, upscaled from 256×256. The comparison with the sheet above is the argument for this whole approach: the baseline's views disagree with each other about the owl's tilt and proportions, the rendered ones cannot |
+
+**On the turntable files.** `outputs/coarse-3d-model-video/owl_1_instantmesh/save/it5000-test/`
+holds 180 PNGs at 1024×512, 31 MB. None of them are committed: the `.mp4` is 412 KB for the same
+content, and the contact sheet is what anyone will actually look at.
+
+**There is no like-for-like Wonder3D turntable**, and that is worth stating plainly rather than
+quietly substituting one. `outputs/coarse-3d-model-video/owl_1/` is **empty** — the milestone-1
+baseline never had `scripts/run_coarse3d_video.sh` run against it. `nsr_test_views_instantmesh.mp4`
+is the honest comparison instead: it is instant-nsr-pl's own 6-view test render, the exact
+counterpart of the baseline's `turntable_coarse_stage2.mp4` in
+[`milestone1-wonder3d-baseline/owl_1/`](milestone1-wonder3d-baseline/owl_1/), produced by the same
+unchanged code at the same step. (Both are 6 frames at 4096×1024, not 180-frame turntables, in
+spite of the baseline file's name.)
+
+**The exported coarse mesh is deliberately not here**, matching the milestone-1 and milestone-3
+judgement calls. `Wonder3D/instant-nsr-pl/exp/mesh-ortho-instantmesh-owl_1/save/it5000-mc192.obj`
+is 13 MB (the baseline's equivalent is 12 MB), and both regenerate from their checkpoints. The
+98 MB coarse-3D checkpoints themselves are not here either.
+
+**What the contact sheet shows.** An upright, closed, correctly proportioned owl facing the camera
+at 0°, with the blue tunic and gold belt intact and the normal maps smooth and consistent. The back
+is a featureless brown dome — inherited faithfully from the InstantMesh mesh, which milestone 3
+already recorded as having a blank back. That is the fit doing its job, not failing at it; the back
+is what Stage II exists to repair.
+
+**This is one asset.** It demonstrates that the mechanism works end to end through the coarse-3D
+stage. It is not a quality comparison against Wonder3D — that needs the full pipeline and is
+milestone 8.
