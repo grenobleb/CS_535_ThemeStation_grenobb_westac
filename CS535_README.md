@@ -45,7 +45,7 @@ Later stages load that checkpoint, not a mesh file:
 
 _Draft. We will update this section as decisions are made._
 
-1. **Pick the model:** ~~InstantMesh or CRM (or both)~~ — **decided: InstantMesh.** Measured on 2026-11-30: ~35 s per image, outputs a mesh with a baked 1024x1024 UV texture map, peaking at **22,553 MiB of 24,463 (`nvidia-smi`, post-reboot)** — slightly above Stage II's 21.5 GB, so there is under 2 GB of headroom and nothing can run co-resident with it. See [Milestone 3](#milestone-3--instantmesh-standalone).
+1. **Pick the model:** ~~InstantMesh or CRM (or both)~~ — **decided: InstantMesh.** Measured on 2026-11-30: ~35 s per image, outputs a mesh with a baked 1024x1024 UV texture map, peaking at **22,553 MiB of 24,463 (`nvidia-smi`, post-reboot)** — slightly above Stage II's 21.5 GB (console-recorded on the Nov 29 baseline run, not re-verifiable, see the Stage IV provenance note; milestone 5's sampled run of the InstantMesh-initialised Stage II measured 22,013 MiB, a lower bound, a 540 MiB difference, so "slightly above" holds against either), so there is under 2 GB of headroom (24,463 − 22,553 = 1,910 MiB) and nothing can run co-resident with it. See [Milestone 3](#milestone-3--instantmesh-standalone).
 2. **Add a coarse-3D step that uses the new model:** run it on the background-removed concept image in `data/concept_images/` and save the output mesh. Keep Wonder3D as the default and add a `run.py` flag to choose the backend.
 3. **Load the mesh into Stage II.** Options we are looking at:
    - **Option A: mesh → SDF initialization.** `ImplicitSDF` can already initialize from a mesh with `shape_init: "mesh:<path>"` ([implicit_sdf.py:163](threestudio/models/geometry/implicit_sdf.py#L163)). However, `ThemeStation.on_fit_start()` currently raises `"not implemented error"` when `shape_init` is set ([themestation.py:98-102](threestudio/systems/themestation.py#L98-L102)), so that guard needs to be addressed. Texture would not be inherited, so color would need to be learned or baked separately.
@@ -71,7 +71,7 @@ _Draft. We will update this section as decisions are made._
 - [X] Baseline results generated for our test set — `owl_1` done; `owl_0` and any further concept images still to run if time allows
 - [x] New model installed and run on our concept images on its own - Using Instant Mesh — 2026-11-30, both owls in 69 s, see [Milestone 3 — InstantMesh standalone](#milestone-3--instantmesh-standalone)
 - [x] New model added as a coarse-3D backend in `run.py` — 2026-11-30, `--coarse_3d_backend {wonder3d,instantmesh}`, see [Milestone 4 — InstantMesh as a coarse-3D backend](#milestone-4--instantmesh-as-a-coarse-3d-backend)
-- [ ] Stage II accepts the new initial 3D (~~Option A or B above~~ — **Option B chosen**; milestone 4 produces a checkpoint whose state dict is structurally identical to the baseline's, but Stage II has not yet been *run* against it. That is milestone 7.)
+- [x] Stage II accepts the new initial 3D — 2026-12-01, **Option B**. Stage II (5000 steps, 1 h 53 min 55 s) was run to completion from the InstantMesh-derived checkpoint on `owl_1`; it ran unmodified and exported a textured mesh. This is a **hybrid** run — InstantMesh-initialised but still supervised by the Wonder3D-trained DreamBooth prior and contextual-loss targets — so it shows Stage II *accepts* the input, not that the result is better; see [Milestone 5](#milestone-5--stage-ii-runs-from-an-instantmesh-derived-checkpoint)
 - [ ] Rendering / DreamBooth steps work with the new initial 3D
 - [ ] Full pipeline runs end to end with the new backend
 - [ ] Comparison against the Wonder3D baseline (qualitative + runtime)
@@ -315,7 +315,7 @@ layers are 10 MB each, geometry 221 MB, contextual VGG 80 MB). The other ~15.7 G
    render size — no geometry or render quality was traded away. Disable with
    `THEMESTATION_ISOSURFACE_CHECKPOINT=0`.
 
-Result: Stage II runs at **21.5 GB of 24 GB**.
+Result: Stage II runs at **21.5 GB of 24 GB**. *(Console-recorded on the 2026-11-29 baseline run and no longer verifiable; see the provenance note under Stage IV. Milestone 5's instrumented run of the InstantMesh-initialised variant measured 22,013 MiB of 24,463, a whole-GPU `nvidia-smi` lower bound, which corroborates the magnitude. They are different runs, and the capacity conclusion stands either way.)*
 
 Of these, only #4 (ContextualLoss) perturbs the published maths. The batch size, resolution,
 learning rates, step counts, loss weights and seed are all unchanged from the published config.
@@ -374,7 +374,7 @@ All timings are wall clock on the hardware above, `owl_1`, seed 42.
 | I — Wonder3D multi-view | 6 RGB + 6 normal views, 256×256 | **67 s** | OK |
 | II — coarse 3D (instant-nsr-pl, 5000 steps) | SDF checkpoint + marching-cubes mesh | **~6 min** | OK |
 | III — DreamBooth ×3 + img2img | concept prior, reference prior, 20 pseudo-views | **15 min 41 s** | OK |
-| IV — DSD optimization (5000 steps) | final theme-aware 3D asset | **1 h 53 min 42 s** (1.36 s/it) | OK |
+| IV — DSD optimization (5000 steps) | final theme-aware 3D asset | **1 h 53 min 42 s** (1.36 s/it) | OK — console-recorded, log since overwritten, see the Stage IV provenance note; milestone 5's instrumented run trained for 1 h 53 min 55 s at 1.367 s/it, training bar to training bar, 1:53:55 against the baseline's 1:52:59, a 56 s (0.8%) difference over 5000 steps, so the figure is almost certainly accurate, it just cannot be re-derived |
 | mesh export (`scripts/export_mesh.sh`) | textured OBJ + MTL + baked texture | **1 min 28 s** | OK |
 
 **Stage I.** `Wonder3D/outputs/cropsize-192-cfg3.0/owl_1/` — 6 views, view-consistent (front and
@@ -391,9 +391,21 @@ the ground-truth views closely.
 `dreambooth/data/img2img_20views/owl_1_text/checkpoint-150_strength50/` (20 pseudo multi-views).
 Peak VRAM ~23.7 GB of 24 GB even *with* gradient checkpointing — this stage has almost no headroom.
 
-**Stage IV.** Completed all **5000/5000** steps at a steady **1.36 s/it**, using **21.5 GB of
+**Stage IV.** Completed **5000 steps**, at a steady **1.36 s/it**, using **21.5 GB of
 24 GB**, GPU pegged at 100% throughout. Training took **1:52:59**; the whole invocation, including
-model loading and the final 180-view test render, was **113 min 42 s**. Memory and iteration speed
+model loading and the final 180-view test render, was **113 min 42 s**.
+
+> **Provenance of those figures.** Only the step count is still verifiable:
+> `outputs/demo/owl_1/ckpts/epoch=0-step=5000.ckpt` carries `global_step` 5000 internally. The
+> 1.36 s/it, 21.5 GB and timing figures were **recorded from the console during the 2026-11-29 run
+> and cannot be re-verified**: `logs/owl_1.txt` (47,560 B) is *not* the training log. It holds only
+> the baseline's later `--export_mesh` invocation (the 180-view `Predicting DataLoader` run and
+> `Export assets saved to outputs/demo/owl_1/save`) and no training output at all, because
+> `run.py:121` opens that file with mode `"w"` and the export run overwrote the training log
+> (see the Milestone 5 reproduction blockers). An earlier version of this paragraph quoted a
+> `5000/5000` progress string; no log has ever contained one.
+
+Memory and iteration speed
 were flat from step 1 to step 5000 — no drift, no late OOM.
 
 Artifacts:
@@ -417,7 +429,7 @@ and a run that is going to diverge already looks wrong there. Worth doing before
 hours.
 
 Note the total cost of one `owl_1` asset end to end on this hardware: **~2 h 17 min**
-(67 s + 6 min + 15 min 41 s + 113 min 42 s). Budget accordingly when comparing against an
+(67 s + 6 min + 15 min 41 s + 113 min 42 s; the stage timings are console-recorded, see the provenance note below). Budget accordingly when comparing against an
 InstantMesh/CRM backend — Stage IV dominates everything else by an order of magnitude, and it is
 the stage that is *unchanged* by swapping the initial-3D model. The backend swap only affects the
 first ~7 minutes of the pipeline, so a faster coarse-3D stage cannot move the end-to-end number
@@ -634,7 +646,7 @@ already had it done.
 ### What this means for the InstantMesh/CRM swap
 
 - The Wonder3D baseline now runs end to end on this machine, so there is a baseline to compare against.
-- Stage II sits at 21.5 GB of 24 GB and Stage III at ~23.7 GB. **Any new backend has to fit in what
+- Stage II sits at 21.5 GB of 24 GB (baseline, console-recorded, see the Stage IV provenance note; milestone 5 measured 22,013 MiB for the InstantMesh-initialised run) and Stage III at ~23.7 GB. **Any new backend has to fit in what
   is left**, which is very little. Worth checking InstantMesh/CRM VRAM needs before committing.
 - The `MVAttnProcessor` fix is Wonder3D-only and becomes dead code once Wonder3D is replaced.
 - `loss/contextual.py`, `threestudio/models/geometry/base.py` and the VSD guidance fixes are in the
@@ -769,7 +781,7 @@ caveat that the pre-reboot numbers carried. Run-to-run variance on the torch fig
 (21,862 → 21,958 MiB, 0.4%).
 
 **InstantMesh-large uses nearly the whole card: 22.0 GiB of 23.9 GiB, leaving ~1.9 GB.** That is
-slightly *more* than Stage II's 21.5 GB, not less — an earlier draft said "about the same", which
+slightly *more* than Stage II's 21.5 GB (console-recorded on the baseline run, see the Stage IV provenance note), not less — an earlier draft said "about the same", which
 understated it. It fits comfortably on its own, but there is no room to run it co-resident with
 anything substantial, which is the constraint milestone 4 has to design around.
 
@@ -1318,6 +1330,276 @@ cd /path/to/repo && python -m pytest tests/ -q
 Tests needing a CUDA GPU skip without one; the nine that need the InstantMesh owl mesh skip when
 `InstantMesh/` (git-ignored) is absent, as on a fresh clone, and so does the checkpoint-contract
 test until the fit has been run.
+
+---
+
+## Milestone 5 — Stage II runs from an InstantMesh-derived checkpoint
+
+> Run date: **2026-12-01**. Test case `owl_1`, from the milestone-4 checkpoint
+> `Wonder3D/instant-nsr-pl/exp/mesh-ortho-instantmesh-owl_1/ckpts/epoch=0-step=5000.ckpt`.
+> Artifacts in [results/milestone5-stage2-instantmesh/](results/milestone5-stage2-instantmesh/).
+
+### Headline
+
+Stage II (Dual Score Distillation, 5000 steps) **ran to completion** from the InstantMesh-derived
+checkpoint, exited 0, wrote a checkpoint, a 180-view test render and a textured mesh export
+(79,136 vertices, 158,268 faces), with **0 tracebacks** in the log. Stage II needed no code change,
+which is what milestone 4's Option B was designed to achieve.
+
+The progress bar prints `5000it` with **no total**, so the string `5000/5000` never appears in this
+run's log. The completion evidence is this line:
+
+```
+Epoch 0: : 5000it [1:53:55,  1.37s/it] [INFO] `Trainer.fit` stopped: `max_steps=5000` reached.
+```
+
+### What this does and does not prove
+
+**This is a hybrid, not a clean backend swap, and it is not milestone 8's comparison.** Approach A
+changed *only* the coarse 3D. Everything else Stage II consumes is still the Wonder3D baseline's:
+
+- The **DreamBooth concept prior** (`dreambooth/ckpt/base_model/owl_1_text/checkpoint-300` and
+  `dreambooth/ckpt/reference_model_elevation_rand/owl_1/checkpoint-150`) is the baseline's, trained
+  on **Wonder3D renders**.
+- The **contextual loss** (`lambda_contextual_rgb: 100`) consumes Wonder3D-derived targets at
+  runtime, from `outputs/rendered_init_images/owl_1/` and
+  `dreambooth/data/img2img_20views/owl_1_text/`.
+
+So this run is **InstantMesh-initialised but Wonder3D-supervised**. It shows that Stage II
+*accepts* the new initial 3D and finishes. It does **not** show that the result is better or worse
+than the baseline, because the supervision that shapes the output is unchanged and the one
+variable that did change is a single seed on a single asset. A clean comparison needs the
+DreamBooth prior and the contextual-loss targets regenerated from the InstantMesh renders, which
+is milestones 6-7 and the comparison itself is milestone 8.
+
+**What the contact sheet contains.** `turntable_contact_sheet_instantmesh_vs_wonder3d_baseline.png`
+shows camera indices 0, 30, 60, 90, 120 and 150 of the 180-view `it5000-test` render, taken from
+this run (left) and the Wonder3D baseline run (right), with the identical index set and therefore
+the same camera for both (the camera is the same, but the two assets sit at visibly different
+azimuths, roughly 15-30 degrees and consistent across the sweep, so matched indices are **not**
+matched views and cells should not be read as the same view); each cell is RGB beside its normal map. **No quality comparison is drawn
+here.** The two runs differ in more than the backend (the supervision is the baseline's in both),
+and it is one asset from six indices; the comparison, with matched supervision, is milestone 8.
+
+### The `strict=False` hole, and the test that guards it
+
+Stage II restores geometry and colour from the checkpoint in `threestudio/systems/base.py`, and
+there are **two** silent-failure paths in the colour (material) load:
+
+1. `base.py:335` rewrites `material_convert_from: same_as_geometry` to `geometry_convert_from`
+   before loading. This is why the run's `outputs/instantmesh/owl_1/configs/parsed.yaml` shows the
+   literal `material_convert_from: same_as_geometry` rather than a path: benign, both
+   `model.geometry` and `model.texture` come from the one InstantMesh-derived checkpoint (its
+   `geometry_convert_from` is the milestone-4 path above, and `cmd.txt` records it).
+2. `base.py:343-348`: if the `model.texture` prefix yields **zero keys**, the code silently retries
+   with `module_name="material"`, and the following `load_state_dict(..., strict=False)` swallows
+   whatever that returns. **Two chances to end up with a randomly-initialised colour field, and
+   no error on either.**
+
+`tests/test_stage2_accepts_instantmesh.py` guards both by asserting, on the real checkpoints, that
+the texture prefix has **exactly 6 keys** (and geometry 7), that key sets and shapes equal the
+baseline's, and that at least one weight tensor differs from the baseline's. The "exactly 6"
+assertion is load-bearing against the second path above: without it a checkpoint with a renamed
+prefix would load, train and export with a random colour field. The log shows both
+`Initializing geometry from a given checkpoint` and `Initializing material from a given
+checkpoint`.
+
+**Direct observational proof that both loads worked.** The key-count tests are inference. The
+direct evidence is `outputs/instantmesh/owl_1/save/it0-0.png`, written at 12:34:09, 32 s after
+launch and **before any optimisation step**: a fully formed textured owl (blue tunic, gold belt
+and clasp, brown feather markings) beside a coherent normal map. A randomly-initialised SDF and
+colour field cannot produce that image, so both `model.geometry` and `model.texture` transferred.
+[`step0_validation_instantmesh_vs_wonder3d_baseline.png`](results/milestone5-stage2-instantmesh/step0_validation_instantmesh_vs_wonder3d_baseline.png)
+places it above the baseline's own `it0-0.png`, which is visibly a different owl.
+
+### Timing and memory
+
+Every figure names its run. There is one Stage II run of the InstantMesh-initialised asset; the
+baseline figures are milestone 1's.
+
+| | value | from |
+|---|---|---|
+| wall clock, launch to exit | **1 h 56 min 48 s** (7008 s), 12:33:37 to 14:30:25 | this run; archived in `results/milestone5-stage2-instantmesh/`: `run_start_epoch_instantmesh_stage2_run.txt` (1796146417), `run_end_epoch_instantmesh_stage2_run.txt` (1796153425), difference 7008 s, and `run_end_instantmesh_stage2_run.txt` (exited with code 0). Local originals: `logs/milestone5-instantmesh/run-{start,end}.*` |
+| Stage II training, 5000 steps | **1:53:55**, mean **1.367 s/it**, final reported 1.37 s/it | this run's progress bar |
+| 180-view test render | 8 s (20.7 it/s) | this run's log (`Testing DataLoader`) |
+| mesh export, 180-view prediction plus xatlas UV unwrap, texture export and UV padding | 1 min 13 s (the prediction loop alone ran at 289.8 it/s) | this run's log (`Predicting DataLoader`); the figure comparable to the baseline's export row |
+| baseline Stage IV, whole invocation (training 1:52:59 plus model loading and test render) | 1 h 53 min 42 s (1.36 s/it) | milestone 1, recorded from the console; its log was later overwritten, see the provenance note under Stage IV |
+| mesh export | 79,136 vertices / 158,268 faces; `model.obj` 16,257,632 B, `texture_kd.jpg` 437,458 B | this run |
+
+Training time is the same to within noise as the baseline's (training bar to training bar, 1:53:55 vs 1:52:59, 56 s or 0.8%; 1.37 vs 1.36 s/it; the baseline figure is console-recorded, see the Stage IV provenance note): swapping the
+coarse 3D does not change Stage II's cost. Final losses at step 4999 (from `csv_logs` metrics):
+vsd 310.43, lora 0.1124, vsd_ref 18.03, lora_ref 0.1992, sparsity 0.2466, opaque 0.00823,
+normal_consistency 0.01401. There is no baseline loss column here to compare them against, so they
+are recorded, not interpreted.
+
+**VRAM: a floor, not a peak.** The whole-GPU `nvidia-smi` sampler
+([`scripts/sample_gpu_memory.py`](scripts/sample_gpu_memory.py), 10 s interval) reported
+**22,013 MiB** (710 samples, max gap 13 s, 0 poll failures, coverage 99.6%).
+This is a **lower bound**: polling misses short-lived maxima between samples, and the figure is
+whole-GPU so it also includes the CUDA context and any other process. Both biases act at once.
+The pre-flight run read 21,393 MiB. Do not compare it to a torch-counter figure; milestone 4
+already showed `nvidia-smi` reading *below* torch's own reserved counter. The sampler started
+about two minutes before the real run (it spanned a failed first launch), so its span
+(12:31:56 to 14:30:37) is longer than the 7008 s run; that cannot affect a maximum. Raw samples:
+[`vram_samples_instantmesh_stage2_run.txt`](results/milestone5-stage2-instantmesh/vram_samples_instantmesh_stage2_run.txt)
+(1 header line plus 710 samples).
+
+### Reproducing this
+
+```bash
+export CUDA_VISIBLE_DEVICES=0
+python run.py --get_optim_3d --export_mesh --coarse_3d_backend instantmesh \
+  --obj_name owl_1 --test_img_dir data/concept_images/elevation_20 \
+  --input_image_elevation_offset 20 --task_name instantmesh \
+  --log_root ./logs/milestone5-instantmesh --gpu_ids 0 --seed 42 --port 29517
+```
+
+#### Four things that will block or corrupt a reproduction
+
+1. **`--log_root` must be set. This has already cost us the baseline's training log.**
+   [`run.py:121-123`](run.py#L121) opens `{log_root}/{obj_name}.txt` with mode `"w"`. With the
+   default `./logs` that is `logs/owl_1.txt`. The baseline's later `--export_mesh` invocation
+   **already overwrote** its Nov 29 training log this way: `logs/owl_1.txt` (47,560 B) now holds
+   only the export run and the training evidence is gone. This run escaped because training and
+   export ran in one invocation (`--get_optim_3d --export_mesh`) and it used a separate
+   `--log_root`, writing `logs/milestone5-instantmesh/owl_1.txt`. Always pass a fresh `--log_root`
+   per invocation, including export-only reruns.
+2. **The concept-image directory must be `elevation_20` and `CUDA_VISIBLE_DEVICES` must be
+   exported.** `run.py` overrides `--input_image_elevation_offset` from the directory name
+   whenever its last underscore-separated token is numeric, so `elevation_0` with an explicit
+   `20` silently gets 0. `run.py:511` also calls `os.environ.get("CUDA_VISIBLE_DEVICES").split(",")`
+   unguarded: the first launch of this run died instantly with `AttributeError: 'NoneType' object
+   has no attribute 'split'` (log kept as `logs/milestone5-instantmesh/run-attempt1-failed.txt`),
+   and `--gpu_ids` is an *index into* that variable, not a physical GPU id.
+3. **`--run_batch` injects `--remove_dreambooth_ckpt`** into every child
+   ([`run.py:436`](run.py#L436)), which deletes the DreamBooth checkpoints after inference
+   ([`run.py:335`](run.py#L335)). Those are the baseline's priors and this run needs them
+   intact, so we ran a single object directly rather than through `--run_batch`.
+4. **`run_bash()` swallows exit codes** (see milestone 4). A crashed stage still prints its
+   success line. The evidence for this run is the artifacts and the `max_steps=5000` line, not the
+   messages.
+
+Also: **do not tag `obj_name` with the backend** (for example `owl_1_instantmesh`). `run.py` derives
+the DreamBooth prompt from it, so it silently becomes "a 3d model of sks owl instantmesh". Backend
+separation is carried by `--task_name instantmesh` (output root `outputs/instantmesh/`).
+
+### What this milestone deliberately does not do
+
+It does not retrain DreamBooth or regenerate the contextual-loss targets from InstantMesh renders,
+does not touch the baseline's `outputs/demo/owl_1/`, and draws no backend quality comparison —
+though the finished asset is visibly worse than the baseline's, and the way it degrades over
+training is recorded in [Next steps](#next-steps--the-azimuth-offset-investigated-2026-12-01-not-the-cause). That is an observation
+about this run's own trajectory, not a verdict on either backend. It leaves two things in
+place for the owner to dispose of; nothing here deletes them. If wanted:
+
+```bash
+rm -r outputs/m5-preflight   # 558 MB, pre-flight scratch from this milestone
+rm Wonder3D/instant-nsr-pl/exp/mesh-ortho-instantmesh-owl_1/ckpts/epoch=0-step=5000-v1.ckpt   # 102,763,817 B (98 MiB), stale, Nov 30 21:30, from milestone 4 and not read by anything
+```
+
+---
+
+## Next steps — the azimuth offset (investigated 2026-12-01: **not the cause**)
+
+Milestone 5's InstantMesh-initialised asset came out visibly worse than the baseline, and the
+suspected cause was a residual rotation left by the ortho-view canonicalisation, which would
+misalign every per-view contextual-loss target. **That hypothesis was measured and refuted.**
+The canonicalisation is correct and must not be changed on this evidence.
+
+### The observation that prompted it
+
+Comparing the same validation camera across the run (`outputs/instantmesh/owl_1/save/it{N}-0.png`):
+
+| step | what the render shows |
+|---|---|
+| 0 | clean and sharp — defined eyes and beak, crisp blue tunic, gold belt and clasp |
+| 1000 | already degrading — eyes going indistinct, scale-like noise over the belly |
+| 5000 | face largely collapsed, heavy scale artifacts, tunic washed to pale brown |
+
+The coarse 3D was not the problem: DSD took a good initialisation and made it worse, starting
+within the first 1000 steps, for the same compute as the baseline (56 s apart over 5000 steps).
+
+### Measurement 1 — azimuth offset is 5.6 deg, not 15-30 deg
+
+An eyeball reading of the contact sheet suggested the two assets sat 15-30 deg apart. Measured
+properly, they do not.
+
+Both characters are approximately bilaterally symmetric, and the sagittal plane contains the
+front axis. Finding that plane on each of the two **coarse** marching-cubes fits — which share
+one world frame, both being instant-nsr-pl fits under the same `fixed_poses` convention — gives
+each asset's orientation directly ([`scripts/measure_azimuth_offset.py`](scripts/measure_azimuth_offset.py)):
+
+| asset | symmetry-plane normal, from +X |
+|---|---|
+| Wonder3D coarse fit | **−23.50 deg** (sd 0.00) |
+| InstantMesh coarse fit | **−29.05 deg** (sd 0.10) |
+| **relative offset** | **−5.55 deg** (combined sd 0.10) |
+
+Two things follow, and the second is the important one.
+
+**Both assets sit ~24-29 deg off the nominal front.** That is not a bug. The concept image shows
+the owl posed with a turned head and body, so every reconstruction of it inherits that turn. Both
+pipelines inherit it *identically*, which is the sign the canonicalisation works.
+
+**The relative offset is 5.6 deg**, resolvable but far too small to explain the damage. Measured
+with surface sampling over 5 seeds, the spread is 0.1 deg, so this is not a precision problem.
+Rendering both coarse fits at the same camera confirms it visually: they face the same way.
+
+**Consequence: do not change `--z-rotation-deg` in `scripts/instantmesh_ortho_views.py`,
+and do not re-run Stage II expecting a rotation fix to recover the quality.**
+
+### Measurement 2 — DSD is not dragging the geometry toward the baseline's shape
+
+The next hypothesis was that the Wonder3D-derived supervision pulls the InstantMesh geometry
+toward the baseline's shape, smearing it. Symmetric Chamfer distance between surface samples
+(each mesh centred and scaled to unit extent) says otherwise:
+
+| comparison | distance |
+|---|---|
+| the two assets at the coarse stage | 0.05984 |
+| the two assets after DSD | 0.05811 (**−2.9%**) |
+| how far InstantMesh moved during DSD | 0.01918 |
+| how far the baseline moved during DSD | 0.01814 (**InstantMesh moved 1.06×**) |
+
+The assets barely converge, and both move about the same amount. Geometric dragging is not the
+mechanism.
+
+### Measurement 3 — where the gap actually is
+
+Variance of the Laplacian inside the object mask, on the same validation camera. **This counts
+incoherent noise as "detail", so it is not a quality measure** — it only says how much
+high-frequency content is present.
+
+| step | InstantMesh | Wonder3D baseline |
+|---|---|---|
+| 0 | 1204 | 1709 |
+| 1000 | 1517 | 2951 |
+| 5000 | 1745 (**+45%**) | 3465 (**+103%**) |
+
+Neither run loses high-frequency content; both gain. But the InstantMesh render starts with
+**30% less** of it and ends with **half** as much, never catching up.
+
+The step-0 number is the surprising one. InstantMesh produces a crisp baked 1024x1024 UV texture,
+yet its render at step 0 carries *less* high-frequency detail than the Wonder3D fit, which was
+built from six 256x256 diffusion images. That points at the render-and-refit round trip:
+milestone 4's Option B renders the InstantMesh mesh to six ortho views and refits a NeuS field,
+and that refit appears to be discarding the texture quality InstantMesh produced.
+
+### What to do next
+
+1. **Rebuild the supervision for the backend.** Regenerate `outputs/rendered_init_images/owl_1/`
+   and the DreamBooth prior from InstantMesh renders, then re-run Stage II. This is the decisive
+   experiment and the only remaining explanation the measurements above have not ruled out.
+   Milestone 5 deliberately deferred it (Approach A reused the baseline's priors); it is now on
+   the critical path.
+2. **Reconsider Option C from the milestone 4 design**, which was deferred to "after milestone 7":
+   write the SDF and colour MLP directly from the mesh instead of refitting through renders.
+   Measurement 3 gives it a concrete motive it did not have before — if the refit is what loses
+   InstantMesh's texture quality, Option B's round trip is the bottleneck and no amount of
+   DSD tuning will recover it.
+
+Until at least step 1 is done, an InstantMesh-vs-Wonder3D quality comparison measures the
+supervision mismatch, not the backend.
 
 ---
 

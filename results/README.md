@@ -155,3 +155,38 @@ is what Stage II exists to repair.
 **This is one asset.** It demonstrates that the mechanism works end to end through the coarse-3D
 stage. It is not a quality comparison against Wonder3D — that needs the full pipeline and is
 milestone 8.
+
+---
+
+## `milestone5-stage2-instantmesh/`
+
+Milestone 5: **Stage II (Dual Score Distillation, 5000 steps) run to completion from the
+InstantMesh-derived checkpoint.** Run on 2026-12-01 on `owl_1`; 1 h 56 min 48 s wall clock,
+training 1:53:55 at 1.37 s/it, whole-GPU `nvidia-smi` sampler read **22,013 MiB (a lower bound,
+not a peak)**. Full notes in
+[CS535_README.md](../CS535_README.md#milestone-5--stage-ii-runs-from-an-instantmesh-derived-checkpoint).
+
+**This is a hybrid run, not a backend comparison.** Only the coarse 3D is InstantMesh's; the
+DreamBooth prior and the contextual-loss targets are still the Wonder3D baseline's. Do not read
+the contact sheet as milestone 8.
+
+**The finished asset is visibly worse than the baseline's**, and it degrades *during* training —
+step 0 is clean, step 1000 already shows the damage, step 5000 has a collapsed face and scale-like
+artifacts. An azimuth offset between the two assets was the suspected cause; it was measured on
+2026-12-01 and **ruled out** — the relative offset is 5.6 deg, and neither geometric dragging nor
+loss of high-frequency detail explains the gap either. The remaining explanation is that the
+supervision is the baseline's. See
+[Next steps — the azimuth offset](../CS535_README.md#next-steps--the-azimuth-offset-investigated-2026-12-01-not-the-cause).
+
+| file | what it is |
+|---|---|
+| `turntable_contact_sheet_instantmesh_vs_wonder3d_baseline.png` | camera indices 0, 30, 60, 90, 120, 150 from `it5000-test` of **both** runs, same indices for each, RGB beside normal map. **The one file to look at first.** |
+| `turntable_final_instantmesh.mp4` | the full 180-view test turntable of this run, 30 fps, re-encoded from the PNGs |
+| `mesh_renders_instantmesh_exported_4views.png` | the exported textured mesh (`it5000-export/model.obj`, 79,136 v / 158,268 f) rendered at azimuth 0, 90, 180, 270, tiled with labels. Recipe: `python scripts/render_exported_mesh.py outputs/instantmesh/owl_1/save/it5000-export/model.obj outputs/instantmesh/owl_1/save/it5000-export/texture_kd.jpg <prefix>` (writes `<prefix>_a..d.png`; the sheet is those four at 512 px with labels; inspection camera, not ThemeStation's) |
+| `step0_validation_instantmesh_vs_wonder3d_baseline.png` | `it0-0.png` of each run, written before any optimisation step: this run's owl is fully formed and textured at step 0, direct evidence that both `model.geometry` and `model.texture` loaded from the checkpoint |
+| `run_start_epoch_instantmesh_stage2_run.txt`, `run_start_iso_instantmesh_stage2_run.txt`, `run_end_epoch_instantmesh_stage2_run.txt`, `run_end_instantmesh_stage2_run.txt` | the run's start and end timestamps (epoch 1796146417 to 1796153425 = 7008 s; the end file records exit code 0). Archived here because the originals in gitignored `logs/milestone5-instantmesh/run-{start,end}.*` exist only on the machine that ran it |
+| `vram_samples_instantmesh_stage2_run.txt` | raw `nvidia-smi` samples (1 header line + 710 at 10 s) for this run. The first ~2 minutes are idle: the sampler also covered a failed first launch |
+
+**Not kept here:** the 248 MB Stage II checkpoint, the 180 individual PNGs, the 16 MB
+`model.obj`, and the baseline's equivalents, all regenerable and all gitignored.
+
