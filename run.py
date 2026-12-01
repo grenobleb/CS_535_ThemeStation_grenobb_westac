@@ -39,6 +39,77 @@ def run_bash(bash_args, logger=None):
             logger.write(output)
             logger.flush()
 
+
+INSTANTMESH_ENV_BIN = "~/miniforge3/envs/themestation/bin"
+
+
+def instantmesh_coarse3d_command(obj_name, suffix, gpu, port, mesh_path,
+                                 env_bin=INSTANTMESH_ENV_BIN):
+    """The shell command for the instantmesh coarse-3D stage (render views + NeuS fit).
+
+    Built here rather than inline so it can be asserted on without running anything;
+    a shell string assembled in Python is the one kind of code no import check catches.
+
+    `bash`, not `sh`: scripts/run_coarse3d_instantmesh.sh uses `set -o pipefail`, and
+    /bin/sh is dash on this machine, which rejects that option and kills the script in
+    milliseconds -- which run_bash() then reports as success, because it never looks at
+    the return code. The script's shebang is #!/bin/bash.
+
+    The env's bin directory must LEAD $PATH, not just supply PYTHON: nerfacc JIT-compiles
+    CUDA at import time with the first nvcc on PATH, and /usr/bin/nvcc rejects sm_120.
+    """
+    themestation_bin = os.path.expanduser(env_bin)
+    return (
+        f"PATH={themestation_bin}:$PATH PYTHON=python "
+        f"bash scripts/run_coarse3d_instantmesh.sh "
+        f"{obj_name}{suffix} {gpu} {port} {os.path.abspath(mesh_path)}"
+    )
+
+
+def batch_child_options(args):
+    """The stage flags --run_batch forwards to each per-image child `python run.py`.
+
+    --coarse_3d_backend has to travel with --get_coarse_3d or every batch run silently
+    falls back to the wonder3d default.
+    """
+    options = ""
+    if args.get_multi_view:
+        options += "--get_multi_view "
+    if args.get_coarse_3d:
+        options += f"--get_coarse_3d --coarse_3d_backend {args.coarse_3d_backend} "
+    if args.train_dreambooth:
+        options += "--train_dreambooth "
+    if args.get_optim_3d:
+        options += "--get_optim_3d "
+    if args.resume:
+        options += "--resume "
+    if args.export_mesh:
+        options += "--export_mesh "
+    return options
+
+
+def coarse3d_ckpt_path(obj_name, suffix, backend):
+    """Coarse-3D (NeuS) checkpoint for an asset, per backend.
+
+    The two backends use separate experiment directories so the Wonder3D
+    baseline is never overwritten.
+    """
+    if backend == "wonder3d":
+        exp = f"mesh-ortho-{obj_name}{suffix}"
+    elif backend == "instantmesh":
+        exp = f"mesh-ortho-instantmesh-{obj_name}{suffix}"
+    else:
+        raise ValueError(f"unknown coarse 3d backend: {backend!r}")
+    return f"./Wonder3D/instant-nsr-pl/exp/{exp}/ckpts/epoch=0-step=5000.ckpt"
+
+
+# run_pipe() has a local variable named coarse3d_ckpt_path (including one in the
+# --resume branch, which holds a DSD resume path, not a coarse-3D checkpoint).
+# That makes the name local throughout run_pipe and shadows the helper, so call
+# the helper through this alias inside run_pipe.
+_coarse3d_ckpt_for = coarse3d_ckpt_path
+
+
 def run_pipe(gpu_ids, image_name, args):
     if "_clipdrop-background-removal.png" in image_name:
         obj_name = image_name.split("_clipdrop-background-removal.png")[0]
@@ -74,23 +145,51 @@ def run_pipe(gpu_ids, image_name, args):
 
                 print(f"Multi-view images of {obj_name} generated!")
 
-    # 2. run wonder3d to generate initial 3D model
+    # 2. generate initial 3D model (backend: wonder3d or instantmesh)
     if args.get_coarse_3d:
-        coarse_3d_dir = f"./Wonder3D/instant-nsr-pl/exp/mesh-ortho-{obj_name}/ckpts/epoch=0-step=5000.ckpt"
+        coarse_3d_dir = _coarse3d_ckpt_for(obj_name, suffix, args.coarse_3d_backend)
         if os.path.exists(coarse_3d_dir):
             print("coarse 3d exist, skip!")
         else:
             print("get coarse 3D!")
-            with cd("./Wonder3D/instant-nsr-pl"):
+            if args.coarse_3d_backend == "instantmesh":
+                # NOTE: --get_multi_view is not required by this backend; Wonder3D's
+                # 6-view diffusion is exactly what InstantMesh replaces.
+                # InstantMesh names its output after the input file's stem, which is
+                # {obj_name}{suffix} since image_name already carries the suffix.
+                mesh_path = os.path.abspath(
+                    f"./InstantMesh/outputs/instant-mesh-large/meshes/{obj_name}{suffix}.obj"
+                )
+                if os.path.exists(mesh_path):
+                    print("instantmesh mesh exist, skip!")
+                else:
+                    print("generate mesh with instantmesh!")
+                    image_path = os.path.abspath(f"{args.test_img_dir}/{image_name}")
+                    mesh_args = [
+                        f"cd InstantMesh && CUDA_VISIBLE_DEVICES={gpu_ids[0]} "
+                        f"~/miniforge3/envs/instantmesh/bin/python run.py "
+                        f"configs/instant-mesh-large.yaml {image_path} --export_texmap"
+                    ]
+                    run_bash(mesh_args, logfile)
+                    print(f"InstantMesh mesh of {obj_name} generated!")
+
                 coarse3d_args = [
-                    f"sh run_coarse3d.sh {obj_name}{suffix} {gpu_ids[0]} {args.port}"
+                    instantmesh_coarse3d_command(
+                        obj_name, suffix, gpu_ids[0], args.port, mesh_path)
                 ]
                 run_bash(coarse3d_args, logfile)
-
                 print(f"Coarse3D model of {obj_name} generated!")
+            else:
+                with cd("./Wonder3D/instant-nsr-pl"):
+                    coarse3d_args = [
+                        f"sh run_coarse3d.sh {obj_name}{suffix} {gpu_ids[0]} {args.port}"
+                    ]
+                    run_bash(coarse3d_args, logfile)
+
+                    print(f"Coarse3D model of {obj_name} generated!")
 
             # render coarse3D videos
-            coarse3d_ckpt_path = f"./Wonder3D/instant-nsr-pl/exp/mesh-ortho-{obj_name}{suffix}/ckpts/epoch=0-step=5000.ckpt"
+            coarse3d_ckpt_path = _coarse3d_ckpt_for(obj_name, suffix, args.coarse_3d_backend)
             config_path = f"configs/theme-station-render.yaml"
             render_coarse3D_images_args = [
                 f"sh scripts/run_coarse3d_video.sh {obj_name} {coarse3d_ckpt_path} {gpu_ids[0]} {config_path} {args.input_image_elevation_offset}"
@@ -115,7 +214,7 @@ def run_pipe(gpu_ids, image_name, args):
                 print("random views exist, skip!")
             else:
                 print("get random views of coarse 3d")
-                coarse3d_ckpt_path = f"./Wonder3D/instant-nsr-pl/exp/mesh-ortho-{obj_name}{suffix}/ckpts/epoch=0-step=5000.ckpt"
+                coarse3d_ckpt_path = _coarse3d_ckpt_for(obj_name, suffix, args.coarse_3d_backend)
                 config_path = f"configs/theme-station-render.yaml"
                 render_coarse3D_images_args = [
                     f"sh scripts/run_render_init_images.sh {obj_name} {coarse3d_ckpt_path} {gpu_ids[0]} {config_path} {args.input_image_elevation_offset}"
@@ -208,7 +307,7 @@ def run_pipe(gpu_ids, image_name, args):
     if args.get_optim_3d:
         print("get optimized 3D!")
         # 7. start optimization
-        coarse3d_ckpt_path = f"./Wonder3D/instant-nsr-pl/exp/mesh-ortho-{obj_name}{suffix}/ckpts/epoch=0-step=5000.ckpt"
+        coarse3d_ckpt_path = _coarse3d_ckpt_for(obj_name, suffix, args.coarse_3d_backend)
         obj_name_only = " ".join([x for x in obj_name.split("_") if not x.isnumeric()])
         prompt = f"a 3d model of sks {obj_name_only}"
         ref_prompt = f"a 3d model of {obj_name_only}, in the style of sks"
@@ -331,19 +430,7 @@ def main(gpu_ids, obj_name, args):
                     print(f"{obj_name} has been processed before, skip!")
                     continue
 
-                options = ""
-                if args.get_multi_view:
-                    options += "--get_multi_view "
-                if args.get_coarse_3d:
-                    options += "--get_coarse_3d "
-                if args.train_dreambooth:
-                    options += "--train_dreambooth "
-                if args.get_optim_3d:
-                    options += "--get_optim_3d "
-                if args.resume:
-                    options += "--resume "
-                if args.export_mesh:
-                    options += "--export_mesh "
+                options = batch_child_options(args)
 
                 run_args = [
                     f'python run.py --test_img_dir "{args.test_img_dir}" --obj_name {obj_name} --gpu_ids {args.gpu_ids} {options} --task_name "{args.task_name}" --port {args.port} --remove_dreambooth_ckpt --seed {args.seed};'
@@ -364,7 +451,8 @@ def main(gpu_ids, obj_name, args):
             )
 
 
-if __name__ == "__main__":
+def build_arg_parser():
+    """run.py's CLI. A function so tests can pin defaults without running the pipeline."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--task_name",
@@ -397,6 +485,12 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, required=True, help="port")
     parser.add_argument("--get_multi_view", action="store_true")
     parser.add_argument("--get_coarse_3d", action="store_true")
+    parser.add_argument(
+        "--coarse_3d_backend",
+        choices=["wonder3d", "instantmesh"],
+        default="wonder3d",
+        help="how the coarse 3D checkpoint is produced",
+    )
     parser.add_argument("--train_dreambooth", action="store_true")
     parser.add_argument("--get_optim_3d", action="store_true")
     parser.add_argument("--export_mesh", action="store_true")
@@ -408,7 +502,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--batch_range", type=str, required=False, help="start index,end index, such '0,20', use 'all' will run all images", default='all'
     )
-    args = parser.parse_args()
+    return parser
+
+
+if __name__ == "__main__":
+    args = build_arg_parser().parse_args()
 
     gpu_ids = os.environ.get("CUDA_VISIBLE_DEVICES").split(",")
     gpu_ids = [gpu_ids[int(args.gpu_ids.split(",")[0])]]
