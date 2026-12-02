@@ -173,9 +173,10 @@ the contact sheet as milestone 8.
 **The finished asset is visibly worse than the baseline's**, and it degrades *during* training —
 step 0 is clean, step 1000 already shows the damage, step 5000 has a collapsed face and scale-like
 artifacts. An azimuth offset between the two assets was the suspected cause; it was measured on
-2026-12-01 and **ruled out** — the relative offset is 5.6 deg, and neither geometric dragging nor
-loss of high-frequency detail explains the gap either. The remaining explanation is that the
-supervision is the baseline's. See
+2026-12-01 and **ruled out** — the relative offset is 5.6 deg (measured on the second of two coarse fits, not the one Stage IV trained from; see the provenance caveat in the README), and neither geometric dragging nor
+loss of high-frequency detail explains the gap either. The supervision-mismatch explanation
+that was left standing here was **tested in milestone 6 and refuted** (regenerating every prior
+from InstantMesh moved the score +0.0008, 0.4 SE; see the milestone 6 entry below). See
 [Next steps — the azimuth offset](../CS535_README.md#next-steps--the-azimuth-offset-investigated-2026-12-01-not-the-cause).
 
 | file | what it is |
@@ -190,3 +191,33 @@ supervision is the baseline's. See
 **Not kept here:** the 248 MB Stage II checkpoint, the 180 individual PNGs, the 16 MB
 `model.obj`, and the baseline's equivalents, all regenerable and all gitignored.
 
+---
+
+## `milestone6-instantmesh-priors/`
+
+Milestone 6: **InstantMesh-derived DreamBooth priors, two view-resolution arms** (1024 px and 256 px),
+each run through Stage III and Stage IV on `owl_1`, one seed. Pre-registered result (rule fixed
+before any GPU run): arm-1024 is **no different from the milestone-5 hybrid** (+0.0008, 0.4 SE);
+arm-256 **partially recovers** (+0.0162, real) but remains 6.4 SE below the Wonder3D baseline, so
+63% of the original gap survives. Net Stage IV times: arm-1024 1 h 56 m 46 s, arm-256 1 h 52 m 28 s
+(raw 11 h 41 m 59 s minus a 9 h 49 m 31 s deliberate pause). VRAM 21,979 / 21,987 MiB, lower bounds.
+Full notes in
+[CS535_README.md](../CS535_README.md#milestone-6--instantmesh-derived-dreambooth-priors-two-resolution-arms).
+Regenerating the supervision did not fix the gap, which is why the milestone 5 entry above was
+corrected in place.
+
+**One asset, one seed, not milestone 8.**
+
+| file | what it is |
+|---|---|
+| `contact_sheet_four_way_baseline_hybrid_arm1024_arm256.png` | camera indices 0, 30, 60, 90, 120, 150 of `it5000-test` for the Wonder3D baseline, milestone-5 hybrid, arm-1024 and arm-256, RGB panel, each row labelled with supervision provenance and view resolution. Same indices are the same camera but the assets sit at slightly different azimuths. **Look at this first.** |
+| `turntable_final_instantmesh_priors_arm1024.mp4`, `turntable_final_instantmesh_priors_arm256.mp4` | full 180-view test turntable of each arm, 30 fps, re-encoded from the PNGs (two-panel RGB and normal) |
+| `preregistration_milestone6.txt` | verbatim copy of `logs/milestone6/preregistration.txt`, the decision rule written before any milestone 6 GPU run. Archived here because `logs/` is gitignored |
+| `vram_samples_arm1024_stage4.txt`, `vram_samples_arm256_stage4.txt` | raw `nvidia-smi` samples at 10 s. The arm-256 file has one deliberate 9 h 49 m gap (sampler suspended with the run) |
+| `arm1024_*.epoch`, `arm1024_*.iso`, `arm256_*.epoch`, `arm256_*.iso` | preflight, Stage III and Stage IV start/end timestamps per arm. Stage IV arm-1024 1796179068 to 1796186074 = 7006 s; arm-256 1796186113 to 1796228232 = 42,119 s raw, 6748 s net |
+| `arm256_PAUSED-at.iso`, `arm256_RESUMED-at.iso`, `arm256_PAUSE-NOTE.txt` | the arm-256 SIGSTOP pause (23:53:31 to 09:43:02) and its note. Subtract it before quoting any time |
+
+| `arm1024_stage4-console_full.txt`, `arm256_stage4-console_full.txt` | the complete Stage IV console logs, unfiltered, for each arm: the only record of exit 0 and "`max_steps=5000` reached" (otherwise in gitignored `logs/`). Progress-bar lines are included; the arm-256 bar's s/it is poisoned by the pause |
+
+**Not kept here:** checkpoints, the 180 individual PNGs per run, the `model.obj` exports, and the
+DreamBooth priors, all regenerable and gitignored.
