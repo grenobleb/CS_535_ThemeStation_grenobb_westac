@@ -14,8 +14,8 @@ pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 --index-url https
 pip install "setuptools<81" wheel ninja cython
 
 pip install --no-build-isolation torch-scatter
-pip install --no-build-isolation git+https://github.com
-pip install --no-build-isolation git+https://github.com
+pip install --no-build-isolation "git+https://github.com/NVIDIAGameWorks/kaolin.git"
+pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast"
 
 pip install -r CRM/requirements.txt
 
