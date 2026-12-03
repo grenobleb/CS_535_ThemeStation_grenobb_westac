@@ -221,3 +221,25 @@ corrected in place.
 
 **Not kept here:** checkpoints, the 180 individual PNGs per run, the `model.obj` exports, and the
 DreamBooth priors, all regenerable and gitignored.
+
+---
+
+## `milestone8-comparison/`
+
+Milestones 7-8: **the full pipeline on `owl_0` with both backends, and the two-asset comparison.** Run on 2026-12-02. InstantMesh end to end 2 h 19 m 14 s (1796243437 to 1796251791), Wonder3D baseline 2 h 18 m 47 s (1796253004 to 1796261331): 27 s apart. CLIP on `owl_0`: baseline 0.8262, InstantMesh 0.8185 (-0.0077, 95% CI [-0.0131, -0.0022], InstantMesh higher on 94/180 views). Full notes in
+[docs/milestones/07-08-full-pipeline-and-comparison.md](../docs/milestones/07-08-full-pipeline-and-comparison.md).
+
+**Two assets, one seed each, and the two were not produced the same way** (`owl_0` fresh end to end; `owl_1`'s best arm reused an older coarse fit). Scores are comparable only within one asset.
+
+| file | what it is |
+|---|---|
+| `owl0_baseline_vs_instantmesh.png` | camera indices 0, 30, 60, 90, 120, 150 of `it5000-test`, RGB panel only, `owl_0` baseline above, `owl_0` InstantMesh below. **The headline figure.** |
+| `owl1_four_way.png` | a byte-for-byte copy of `../milestone6-instantmesh-priors/contact_sheet_four_way_baseline_hybrid_arm1024_arm256.png` (baseline, hybrid, arm-1024, arm-256), kept here so the comparison is in one directory |
+| `both_assets_summary.png` | camera 0 of `owl_0` baseline, `owl_0` InstantMesh, `owl_1` baseline, `owl_1` arm-256: the whole project's outcome in one image |
+| `owl0_instantmesh_e2e_{start,end}.epoch`, `owl0_instantmesh_e2e_start.iso` | start and end timestamps of the InstantMesh run (from `logs/milestone7-owl0/`) |
+| `owl0_baseline_{start,end}.epoch`, `owl0_baseline_start.iso` | the same for the Wonder3D baseline (from `logs/milestone8-owl0-baseline/`) |
+| `owl0_instantmesh_e2e_console_tail.txt`, `owl0_baseline_console_tail.txt` | the last 40 non-progress-bar lines of each console log (the full logs are 3.4 MB each and stay in gitignored `logs/`). They show the export finishing; **neither records an exit code**, so the epochs are the completion evidence |
+| `vram_samples_owl0_instantmesh_e2e.txt`, `vram_samples_owl0_baseline.txt` | raw `nvidia-smi` samples at 10 s; maximum 23,923 MiB in each, a lower bound. The InstantMesh file keeps sampling until 20:53, so it also covers the baseline run: use only samples from 15:30:37 to 17:49:51 |
+
+**Not kept here:** checkpoints, the 180 PNGs per run, the exports, and the two full 3.4 MB console logs.
+
