@@ -20,7 +20,7 @@ is the baseline the InstantMesh/CRM swap will be measured against.
 Run on 2026-11-29, seed 42. Concept image `data/concept_images/elevation_20/owl_1.png`,
 reference model `data/reference_models/models/owl.glb`. Full notes, including the code changes
 that were required to make it run at all, are in
-[CS535_README.md](../CS535_README.md#original-experiment-notes-and-results).
+[CS535_README.md](../docs/milestones/01-baseline-original-experiment.md).
 
 | file | what it is |
 |---|---|
@@ -46,7 +46,7 @@ turntable PNGs, and the 14 GB of DreamBooth priors.
 The paper's **Stage I**, which milestone 1 skipped by using the concept images that ship with the
 repo. Generates new concept images from the reference model's renderings via DreamBooth + text2img.
 Run on 2026-11-29: 320 images in 29 min 42 s. Needed four fixes before it would run at all — see
-[CS535_README.md](../CS535_README.md#stage-i-could-not-run-as-shipped).
+[CS535_README.md](../docs/milestones/01-baseline-original-experiment.md#code-changes-that-were-genuinely-required).
 
 | file | what it is |
 |---|---|
@@ -77,7 +77,7 @@ That figure is from `nvidia-smi` on a post-reboot run with
 counters in the same process: torch reserved 21,958 MiB, so the in-process number understates
 whole-GPU use by 595 MiB (the CUDA context). It is directly comparable to the milestone-1
 Wonder3D figures, which were also taken with `nvidia-smi`. Full notes in
-[CS535_README.md](../CS535_README.md#milestone-3--instantmesh-standalone).
+[CS535_README.md](../docs/milestones/03-instantmesh-standalone.md).
 
 | file | what it is |
 |---|---|
@@ -117,7 +117,7 @@ checkpoint that Stage II consumes. Run on 2026-11-30 on `owl_1`, from the milest
 Fit wall time 4 min 52 s, whole script 328 s, final test PSNR 26.08, renders at 1024×1024 where
 the Wonder3D baseline's were 256×256. Full notes, including why `shape_init` was rejected and the
 VRAM caveats, in
-[CS535_README.md](../CS535_README.md#milestone-4--instantmesh-as-a-coarse-3d-backend).
+[CS535_README.md](../docs/milestones/04-coarse3d-backend.md).
 
 | file | what it is |
 |---|---|
@@ -164,7 +164,7 @@ Milestone 5: **Stage II (Dual Score Distillation, 5000 steps) run to completion 
 InstantMesh-derived checkpoint.** Run on 2026-12-01 on `owl_1`; 1 h 56 min 48 s wall clock,
 training 1:53:55 at 1.37 s/it, whole-GPU `nvidia-smi` sampler read **22,013 MiB (a lower bound,
 not a peak)**. Full notes in
-[CS535_README.md](../CS535_README.md#milestone-5--stage-ii-runs-from-an-instantmesh-derived-checkpoint).
+[CS535_README.md](../docs/milestones/05-stage2-from-instantmesh.md).
 
 **This is a hybrid run, not a backend comparison.** Only the coarse 3D is InstantMesh's; the
 DreamBooth prior and the contextual-loss targets are still the Wonder3D baseline's. Do not read
@@ -177,7 +177,7 @@ artifacts. An azimuth offset between the two assets was the suspected cause; it 
 loss of high-frequency detail explains the gap either. The supervision-mismatch explanation
 that was left standing here was **tested in milestone 6 and refuted** (regenerating every prior
 from InstantMesh moved the score +0.0008, 0.4 SE; see the milestone 6 entry below). See
-[Next steps — the azimuth offset](../CS535_README.md#next-steps--the-azimuth-offset-investigated-2026-12-01-not-the-cause).
+[Next steps — the azimuth offset](../docs/milestones/azimuth-investigation.md).
 
 | file | what it is |
 |---|---|
@@ -202,7 +202,7 @@ arm-256 **partially recovers** (+0.0162, real) but remains 6.4 SE below the Wond
 63% of the original gap survives. Net Stage IV times: arm-1024 1 h 56 m 46 s, arm-256 1 h 52 m 28 s
 (raw 11 h 41 m 59 s minus a 9 h 49 m 31 s deliberate pause). VRAM 21,979 / 21,987 MiB, lower bounds.
 Full notes in
-[CS535_README.md](../CS535_README.md#milestone-6--instantmesh-derived-dreambooth-priors-two-resolution-arms).
+[CS535_README.md](../docs/milestones/06-instantmesh-priors.md).
 Regenerating the supervision did not fix the gap, which is why the milestone 5 entry above was
 corrected in place.
 
