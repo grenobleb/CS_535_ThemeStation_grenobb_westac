@@ -79,3 +79,6 @@ rembg
 lpips==0.1.4
 torch-efficient-distloss==0.1.3
 nerfacc==0.5.2
+
+# dev-only addition for milestone 4 (tests); not needed to run the pipeline
+pytest<9

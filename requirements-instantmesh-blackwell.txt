@@ -1,0 +1,111 @@
+# InstantMesh dependencies for NVIDIA Blackwell (sm_120) GPUs -- CS535 fork, milestone 3.
+#
+# This is InstantMesh's own requirements.txt with SIX deliberate deviations (CHANGE 1-6 below,
+# plus the nvdiffrast note). It is a SEPARATE
+# conda env ("instantmesh"), not the "themestation" one: InstantMesh pins diffusers==0.20.2,
+# transformers==4.34.1 and pytorch-lightning==2.1.2, while ThemeStation's VSD guidance is
+# written against the diffusers 0.19.3 API (LoRAAttnProcessor / AttnProcsLayers) and its
+# huggingface_hub==0.25.2 pin exists because 0.19.3 imports cached_download. Upgrading in
+# place would break the milestone-1 baseline. run.py invokes every stage as a subprocess,
+# so two envs cost nothing architecturally.
+#
+# CHANGE 1 -- torch/torchvision are NOT listed here, and must NOT be installed from
+# InstantMesh's README. That README says:
+#
+#     pip install torch==2.1.0 torchvision==0.16.0 torchaudio==2.1.0 --index-url .../cu121
+#
+# torch 2.1.0+cu121 has NO sm_120 kernels. It does not crash -- it silently returns zeros,
+# so the whole pipeline appears to run and emits garbage. Install instead:
+#
+#     python -m pip install --index-url https://download.pytorch.org/whl/cu128 \
+#         torch==2.7.1 torchvision==0.22.1
+#
+# and then VERIFY before trusting any output:
+#
+#     python -c "import torch; al=torch.cuda.get_arch_list(); \
+#       s=torch.randn(1000,1000,device='cuda').sum().item(); \
+#       assert 'sm_120' in al and abs(s)>1.0, (al, s); print('OK', s)"
+#
+# CHANGE 2 -- xformers is deliberately absent. InstantMesh's README installs
+# xformers==0.0.22.post7. Milestone 1 measured xformers 0.0.31 hard-aborting the process on
+# sm_120 (it dispatches the Hopper FlashAttention kernel); see requirements-blackwell.txt.
+# That measured abort is the reason to leave it out.
+#
+# Omitting it is SAFE, not merely tolerable: zero123plus/pipeline.py:89 checks
+# `torch.__version__ >= '2.0'` FIRST and takes AttnProcessor2_0, only falling through to
+# is_xformers_available() at :91 on older torch. On torch 2.7.1 that never happens. Every
+# other xformers reference in the repo is guarded, so nothing raises when it is missing.
+#
+# NOTE: an earlier version of this file claimed pipeline.py:185-186 would opt into
+# XFormersAttnProcessor "whenever importable" and called omitting xformers *required*. That was
+# wrong: those lines are in DepthControlUNet.__init__, reachable only via
+# Zero123PlusPipeline.add_controlnet (:317-320), which has NO call site anywhere in the repo.
+# The depth-controlnet path is dead during inference.
+#
+# nvdiffrast is also not listed; it needs --no-build-isolation and a compiler. It is installed
+# LAST, and it needs nvcc, which a bare `conda create -n <env> python=3.10` does NOT provide:
+#
+#     conda install -y -n <env> -c nvidia cuda-toolkit=12.8   # <- REQUIRED FIRST, provides nvcc
+#     export CUDA_HOME=$CONDA_PREFIX
+#     export TORCH_CUDA_ARCH_LIST="12.0"
+#     python -m pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast.git"
+#
+# Also note `conda create` does not install pip either: `conda install -y -n <env> pip` first,
+# or the torch line above fails with "No module named pip".
+#
+# Weights download automatically on first run -- about 8.8 GB, and NOT into InstantMesh/ckpts/,
+# which is never created. run.py calls hf_hub_download without local_dir, so everything lands in
+# ~/.cache/huggingface/hub/ (sudo-ai/zero123plus-v1.2 5.2 GB, TencentARC/InstantMesh 3.1 GB,
+# facebook/dino-vitb16 343 MB) and rembg's u2net.onnx in ~/.u2net/ (168 MB). Budget disk OUTSIDE
+# the repo. TencentARC/InstantMesh and sudo-ai/zero123plus-v1.2 were verified public and ungated
+# on 2026-11-30.
+
+# CHANGE 3 -- accelerate is PINNED here; upstream leaves it unpinned.
+# transformers==4.34.1 pulls tokenizers==0.14.1, which caps huggingface_hub<0.18, so the env
+# resolves to hub 0.17.3. accelerate declares no hub floor at all, so pip happily installs the
+# newest (0.32.1), which does `from huggingface_hub import split_torch_state_dict_into_shards`
+# -- an API added in hub 0.23. The result is an ImportError the moment anything imports
+# diffusers. Upstream's requirements.txt only worked in April 2024 because accelerate was older
+# then; installed today it breaks on the first import. 0.24.1 is contemporaneous with
+# transformers 4.34.1 and is the version already proven with torch 2.7.1 in our themestation env.
+accelerate==0.24.1
+
+# CHANGE 6 -- numpy is pinned below 2. Nothing here declares that, but it is load-bearing:
+# pytorch-lightning 2.1.2, diffusers 0.20.2 and transformers 4.34.1 are all from the numpy-1 era
+# (requirements-blackwell.txt records pytorch-lightning using np.Inf, removed in NumPy 2.0).
+# Today the env only resolves to numpy 1.26.4 by ACCIDENT, because gradio==3.41.2 happens to
+# declare `numpy~=1.0`. If gradio's pin were relaxed, or gradio dropped (it is only needed for
+# app.py, not for run.py), a fresh install would silently pull numpy 2 and break for reasons
+# nothing in this file explains. Pin it explicitly.
+numpy<2
+
+# CHANGE 4 -- setuptools is pinned for the same reason as in requirements-blackwell.txt:
+# setuptools>=81 removed pkg_resources, and lightning_fabric (pulled in by
+# pytorch-lightning==2.1.2) does `__import__("pkg_resources").declare_namespace(__name__)` at
+# import time. Without this pin, importing pytorch_lightning raises ModuleNotFoundError.
+setuptools<81
+
+# CHANGE 5 -- onnxruntime is added. rembg declares no runtime dependency, so `import rembg`
+# fails with ModuleNotFoundError: onnxruntime. InstantMesh calls rembg by default (only
+# --no_rembg skips it), so without this the very first stage dies. Same omission as upstream
+# ThemeStation's requirements.txt; see requirements-blackwell.txt.
+onnxruntime
+
+# --- unchanged from InstantMesh's requirements.txt ---------------------------
+pytorch-lightning==2.1.2
+gradio==3.41.2
+huggingface-hub
+einops
+omegaconf
+torchmetrics
+webdataset
+tensorboard
+PyMCubes
+trimesh
+rembg
+transformers==4.34.1
+diffusers==0.20.2
+bitsandbytes
+imageio[ffmpeg]
+xatlas
+plyfile

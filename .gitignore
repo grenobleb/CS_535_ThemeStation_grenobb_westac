@@ -217,7 +217,11 @@ load/*
 !load/prompt_library.json
 extern
 evaluation
-docs
+# Project documentation is tracked; the superpowers scratch workspace is not.
+# A bare "docs" rule here once hid 1,396 lines of moved README content from git.
+docs/*
+!docs/REPRODUCING.md
+!docs/milestones/
 docker
 .*
 !.gitignore
@@ -267,3 +271,19 @@ data/reference_models/renderings/*/*_[0-9]*/
 #
 # If a new .sh ever does need to be committed:  git add -f path/to/script.sh
 *.sh
+
+# ----------------------------------------------------------------------------
+# CS535 fork: InstantMesh (milestone 3+)
+# ----------------------------------------------------------------------------
+# Third-party checkout, same treatment as Wonder3D/. It writes meshes, 6-view grids and
+# videos into InstantMesh/outputs/ on every run, so the whole directory stays out of git.
+# Curated results go in results/ instead.
+#
+# Its ~8.8GB of pretrained weights are NOT in here: run.py calls hf_hub_download without
+# local_dir, so they land in ~/.cache/huggingface/hub/ and ~/.u2net/. InstantMesh/ckpts/ is
+# never created. This rule is about the checkout and its outputs, nothing more.
+#
+# Milestone 4 will likely need to commit something inside this directory (a patched run.py,
+# a config, a wrapper). A blanket directory ignore makes `git add` fail silently, so:
+#   git add -f InstantMesh/<path>
+/InstantMesh/
