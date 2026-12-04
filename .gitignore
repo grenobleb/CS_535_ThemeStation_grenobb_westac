@@ -217,7 +217,11 @@ load/*
 !load/prompt_library.json
 extern
 evaluation
-docs
+# Project documentation is tracked; the superpowers scratch workspace is not.
+# A bare "docs" rule here once hid 1,396 lines of moved README content from git.
+docs/*
+!docs/REPRODUCING.md
+!docs/milestones/
 docker
 .*
 !.gitignore

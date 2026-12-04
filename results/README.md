@@ -20,7 +20,7 @@ is the baseline the InstantMesh/CRM swap will be measured against.
 Run on 2026-11-29, seed 42. Concept image `data/concept_images/elevation_20/owl_1.png`,
 reference model `data/reference_models/models/owl.glb`. Full notes, including the code changes
 that were required to make it run at all, are in
-[CS535_README.md](../CS535_README.md#original-experiment-notes-and-results).
+[CS535_README.md](../docs/milestones/01-baseline-original-experiment.md).
 
 | file | what it is |
 |---|---|
@@ -46,7 +46,7 @@ turntable PNGs, and the 14 GB of DreamBooth priors.
 The paper's **Stage I**, which milestone 1 skipped by using the concept images that ship with the
 repo. Generates new concept images from the reference model's renderings via DreamBooth + text2img.
 Run on 2026-11-29: 320 images in 29 min 42 s. Needed four fixes before it would run at all — see
-[CS535_README.md](../CS535_README.md#stage-i-could-not-run-as-shipped).
+[CS535_README.md](../docs/milestones/01-baseline-original-experiment.md#code-changes-that-were-genuinely-required).
 
 | file | what it is |
 |---|---|
@@ -77,7 +77,7 @@ That figure is from `nvidia-smi` on a post-reboot run with
 counters in the same process: torch reserved 21,958 MiB, so the in-process number understates
 whole-GPU use by 595 MiB (the CUDA context). It is directly comparable to the milestone-1
 Wonder3D figures, which were also taken with `nvidia-smi`. Full notes in
-[CS535_README.md](../CS535_README.md#milestone-3--instantmesh-standalone).
+[CS535_README.md](../docs/milestones/03-instantmesh-standalone.md).
 
 | file | what it is |
 |---|---|
@@ -117,7 +117,7 @@ checkpoint that Stage II consumes. Run on 2026-11-30 on `owl_1`, from the milest
 Fit wall time 4 min 52 s, whole script 328 s, final test PSNR 26.08, renders at 1024×1024 where
 the Wonder3D baseline's were 256×256. Full notes, including why `shape_init` was rejected and the
 VRAM caveats, in
-[CS535_README.md](../CS535_README.md#milestone-4--instantmesh-as-a-coarse-3d-backend).
+[CS535_README.md](../docs/milestones/04-coarse3d-backend.md).
 
 | file | what it is |
 |---|---|
@@ -155,3 +155,91 @@ is what Stage II exists to repair.
 **This is one asset.** It demonstrates that the mechanism works end to end through the coarse-3D
 stage. It is not a quality comparison against Wonder3D — that needs the full pipeline and is
 milestone 8.
+
+---
+
+## `milestone5-stage2-instantmesh/`
+
+Milestone 5: **Stage II (Dual Score Distillation, 5000 steps) run to completion from the
+InstantMesh-derived checkpoint.** Run on 2026-12-01 on `owl_1`; 1 h 56 min 48 s wall clock,
+training 1:53:55 at 1.37 s/it, whole-GPU `nvidia-smi` sampler read **22,013 MiB (a lower bound,
+not a peak)**. Full notes in
+[CS535_README.md](../docs/milestones/05-stage2-from-instantmesh.md).
+
+**This is a hybrid run, not a backend comparison.** Only the coarse 3D is InstantMesh's; the
+DreamBooth prior and the contextual-loss targets are still the Wonder3D baseline's. Do not read
+the contact sheet as milestone 8.
+
+**The finished asset is visibly worse than the baseline's**, and it degrades *during* training —
+step 0 is clean, step 1000 already shows the damage, step 5000 has a collapsed face and scale-like
+artifacts. An azimuth offset between the two assets was the suspected cause; it was measured on
+2026-12-01 and **ruled out** — the relative offset is 5.6 deg (measured on the second of two coarse fits, not the one Stage IV trained from; see the provenance caveat in the README), and neither geometric dragging nor
+loss of high-frequency detail explains the gap either. The supervision-mismatch explanation
+that was left standing here was **tested in milestone 6 and refuted** (regenerating every prior
+from InstantMesh moved the score +0.0008, 0.4 SE; see the milestone 6 entry below). See
+[Next steps — the azimuth offset](../docs/milestones/azimuth-investigation.md).
+
+| file | what it is |
+|---|---|
+| `turntable_contact_sheet_instantmesh_vs_wonder3d_baseline.png` | camera indices 0, 30, 60, 90, 120, 150 from `it5000-test` of **both** runs, same indices for each, RGB beside normal map. **The one file to look at first.** |
+| `turntable_final_instantmesh.mp4` | the full 180-view test turntable of this run, 30 fps, re-encoded from the PNGs |
+| `mesh_renders_instantmesh_exported_4views.png` | the exported textured mesh (`it5000-export/model.obj`, 79,136 v / 158,268 f) rendered at azimuth 0, 90, 180, 270, tiled with labels. Recipe: `python scripts/render_exported_mesh.py outputs/instantmesh/owl_1/save/it5000-export/model.obj outputs/instantmesh/owl_1/save/it5000-export/texture_kd.jpg <prefix>` (writes `<prefix>_a..d.png`; the sheet is those four at 512 px with labels; inspection camera, not ThemeStation's) |
+| `step0_validation_instantmesh_vs_wonder3d_baseline.png` | `it0-0.png` of each run, written before any optimisation step: this run's owl is fully formed and textured at step 0, direct evidence that both `model.geometry` and `model.texture` loaded from the checkpoint |
+| `run_start_epoch_instantmesh_stage2_run.txt`, `run_start_iso_instantmesh_stage2_run.txt`, `run_end_epoch_instantmesh_stage2_run.txt`, `run_end_instantmesh_stage2_run.txt` | the run's start and end timestamps (epoch 1796146417 to 1796153425 = 7008 s; the end file records exit code 0). Archived here because the originals in gitignored `logs/milestone5-instantmesh/run-{start,end}.*` exist only on the machine that ran it |
+| `vram_samples_instantmesh_stage2_run.txt` | raw `nvidia-smi` samples (1 header line + 710 at 10 s) for this run. The first ~2 minutes are idle: the sampler also covered a failed first launch |
+
+**Not kept here:** the 248 MB Stage II checkpoint, the 180 individual PNGs, the 16 MB
+`model.obj`, and the baseline's equivalents, all regenerable and all gitignored.
+
+---
+
+## `milestone6-instantmesh-priors/`
+
+Milestone 6: **InstantMesh-derived DreamBooth priors, two view-resolution arms** (1024 px and 256 px),
+each run through Stage III and Stage IV on `owl_1`, one seed. Pre-registered result (rule fixed
+before any GPU run): arm-1024 is **no different from the milestone-5 hybrid** (+0.0008, 0.4 SE);
+arm-256 **partially recovers** (+0.0162, real) but remains 6.4 SE below the Wonder3D baseline, so
+63% of the original gap survives. Net Stage IV times: arm-1024 1 h 56 m 46 s, arm-256 1 h 52 m 28 s
+(raw 11 h 41 m 59 s minus a 9 h 49 m 31 s deliberate pause). VRAM 21,979 / 21,987 MiB, lower bounds.
+Full notes in
+[CS535_README.md](../docs/milestones/06-instantmesh-priors.md).
+Regenerating the supervision did not fix the gap, which is why the milestone 5 entry above was
+corrected in place.
+
+**One asset, one seed, not milestone 8.**
+
+| file | what it is |
+|---|---|
+| `contact_sheet_four_way_baseline_hybrid_arm1024_arm256.png` | camera indices 0, 30, 60, 90, 120, 150 of `it5000-test` for the Wonder3D baseline, milestone-5 hybrid, arm-1024 and arm-256, RGB panel, each row labelled with supervision provenance and view resolution. Same indices are the same camera but the assets sit at slightly different azimuths. **Look at this first.** |
+| `turntable_final_instantmesh_priors_arm1024.mp4`, `turntable_final_instantmesh_priors_arm256.mp4` | full 180-view test turntable of each arm, 30 fps, re-encoded from the PNGs (two-panel RGB and normal) |
+| `preregistration_milestone6.txt` | verbatim copy of `logs/milestone6/preregistration.txt`, the decision rule written before any milestone 6 GPU run. Archived here because `logs/` is gitignored |
+| `vram_samples_arm1024_stage4.txt`, `vram_samples_arm256_stage4.txt` | raw `nvidia-smi` samples at 10 s. The arm-256 file has one deliberate 9 h 49 m gap (sampler suspended with the run) |
+| `arm1024_*.epoch`, `arm1024_*.iso`, `arm256_*.epoch`, `arm256_*.iso` | preflight, Stage III and Stage IV start/end timestamps per arm. Stage IV arm-1024 1796179068 to 1796186074 = 7006 s; arm-256 1796186113 to 1796228232 = 42,119 s raw, 6748 s net |
+| `arm256_PAUSED-at.iso`, `arm256_RESUMED-at.iso`, `arm256_PAUSE-NOTE.txt` | the arm-256 SIGSTOP pause (23:53:31 to 09:43:02) and its note. Subtract it before quoting any time |
+
+| `arm1024_stage4-console_full.txt`, `arm256_stage4-console_full.txt` | the complete Stage IV console logs, unfiltered, for each arm: the only record of exit 0 and "`max_steps=5000` reached" (otherwise in gitignored `logs/`). Progress-bar lines are included; the arm-256 bar's s/it is poisoned by the pause |
+
+**Not kept here:** checkpoints, the 180 individual PNGs per run, the `model.obj` exports, and the
+DreamBooth priors, all regenerable and gitignored.
+
+---
+
+## `milestone8-comparison/`
+
+Milestones 7-8: **the full pipeline on `owl_0` with both backends, and the two-asset comparison.** Run on 2026-12-02. InstantMesh end to end 2 h 19 m 14 s (1796243437 to 1796251791), Wonder3D baseline 2 h 18 m 47 s (1796253004 to 1796261331): 27 s apart. CLIP on `owl_0`: baseline 0.8262, InstantMesh 0.8185 (-0.0077, 95% CI [-0.0131, -0.0022], InstantMesh higher on 94/180 views). Full notes in
+[docs/milestones/07-08-full-pipeline-and-comparison.md](../docs/milestones/07-08-full-pipeline-and-comparison.md).
+
+**Two assets, one seed each, and the two were not produced the same way** (`owl_0` fresh end to end; `owl_1`'s best arm reused an older coarse fit). Scores are comparable only within one asset.
+
+| file | what it is |
+|---|---|
+| `owl0_baseline_vs_instantmesh.png` | camera indices 0, 30, 60, 90, 120, 150 of `it5000-test`, RGB panel only, `owl_0` baseline above, `owl_0` InstantMesh below. **The headline figure.** |
+| `owl1_four_way.png` | a byte-for-byte copy of `../milestone6-instantmesh-priors/contact_sheet_four_way_baseline_hybrid_arm1024_arm256.png` (baseline, hybrid, arm-1024, arm-256), kept here so the comparison is in one directory |
+| `both_assets_summary.png` | camera 0 of `owl_0` baseline, `owl_0` InstantMesh, `owl_1` baseline, `owl_1` arm-256: the whole project's outcome in one image |
+| `owl0_instantmesh_e2e_{start,end}.epoch`, `owl0_instantmesh_e2e_start.iso` | start and end timestamps of the InstantMesh run (from `logs/milestone7-owl0/`) |
+| `owl0_baseline_{start,end}.epoch`, `owl0_baseline_start.iso` | the same for the Wonder3D baseline (from `logs/milestone8-owl0-baseline/`) |
+| `owl0_instantmesh_e2e_console_tail.txt`, `owl0_baseline_console_tail.txt` | the last 40 non-progress-bar lines of each console log (the full logs are 3.4 MB each and stay in gitignored `logs/`). They show the export finishing; **neither records an exit code**, so the epochs are the completion evidence |
+| `vram_samples_owl0_instantmesh_e2e.txt`, `vram_samples_owl0_baseline.txt` | raw `nvidia-smi` samples at 10 s; maximum 23,923 MiB in each, a lower bound. The InstantMesh file keeps sampling until 20:53, so it also covers the baseline run: use only samples from 15:30:37 to 17:49:51 |
+
+**Not kept here:** checkpoints, the 180 PNGs per run, the exports, and the two full 3.4 MB console logs.
+
