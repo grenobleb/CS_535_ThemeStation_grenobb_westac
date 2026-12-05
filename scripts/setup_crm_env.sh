@@ -1,22 +1,70 @@
+#!/usr/bin/env bash
 set -euo pipefail
 
-if [ ! -d "CRM" ]; then
-    git clone https://github.com/thu-ml/CRM.git CRM
+ENV_NAME="crm"
+
+if ! command -v conda >/dev/null 2>&1; then
+    echo "ERROR: Conda was not found."
+    exit 1
 fi
-mkdir -p crm_weights
 
-conda create -n crm python=3.10 -y
-eval "$(conda shell.bash hook)"
-conda activate crm
+if conda env list | grep -Eq "^[[:space:]]*${ENV_NAME}[[:space:]]"; then
+    echo "ERROR: Conda environment '$ENV_NAME' already exists."
+    echo "Remove it first if you want to recreate it."
+    exit 1
+fi
 
-pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 --index-url https://pytorch.org
+echo "Creating Conda environment..."
+conda create -y -n "$ENV_NAME" python=3.10 pip
 
-pip install "setuptools<81" wheel ninja cython
+echo "Installing CUDA toolkit and system libraries..."
+conda install -y -n "$ENV_NAME" -c nvidia cuda-toolkit=12.8
+conda install -y -n "$ENV_NAME" -c conda-forge libxcrypt
 
-pip install --no-build-isolation torch-scatter
-pip install --no-build-isolation "git+https://github.com/NVIDIAGameWorks/kaolin.git"
-pip install --no-build-isolation "git+https://github.com/NVlabs/nvdiffrast"
+echo "Installing PyTorch for CUDA 12.8..."
+conda run -n "$ENV_NAME" python -m pip install \
+    --index-url https://download.pytorch.org/whl/cu128 \
+    torch==2.7.1 torchvision==0.22.1
 
-pip install -r CRM/requirements.txt
+echo "Installing CRM Python dependencies..."
+conda run -n "$ENV_NAME" python -m pip install \
+    "setuptools<81" \
+    "numpy<2" \
+    "huggingface_hub==0.25.2" \
+    "diffusers==0.24.0" \
+    "transformers==4.27.1" \
+    "einops==0.7.0" \
+    "Pillow==10.1.0" \
+    "open-clip-torch==2.7.0" \
+    "opencv-python-headless==4.9.0.80" \
+    omegaconf \
+    rembg \
+    onnxruntime \
+    pygltflib \
+    kiui \
+    trimesh \
+    xatlas \
+    accelerate \
+    wandb \
+    absl-py \
+    tqdm \
+    rich \
+    pandas \
+    ninja
 
+echo "Building nvdiffrast for the RTX 5090..."
+conda run -n "$ENV_NAME" bash -c '
+    set -euo pipefail
+
+    export CUDA_HOME="$CONDA_PREFIX"
+    export PATH="$CONDA_PREFIX/bin:$PATH"
+    export CPATH="$CONDA_PREFIX/targets/x86_64-linux/include${CPATH:+:$CPATH}"
+    export TORCH_CUDA_ARCH_LIST="12.0"
+
+    python -m pip install --no-build-isolation \
+        "git+https://github.com/NVlabs/nvdiffrast.git"
+'
+
+echo
 echo "CRM environment setup complete."
+echo "Activate it with: conda activate $ENV_NAME"
