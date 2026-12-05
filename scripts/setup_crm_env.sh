@@ -26,7 +26,7 @@ conda run -n "$ENV_NAME" python -m pip install \
     --index-url https://download.pytorch.org/whl/cu128 \
     torch==2.7.1 torchvision==0.22.1
 
-echo "Installing CRM Python dependencies..."
+echo "Installing CRM and NeuS Python dependencies..."
 conda run -n "$ENV_NAME" python -m pip install \
     "setuptools<81" \
     "numpy<2" \
@@ -37,7 +37,6 @@ conda run -n "$ENV_NAME" python -m pip install \
     "Pillow==10.1.0" \
     "open-clip-torch==2.7.0" \
     "opencv-python-headless==4.9.0.80" \
-    omegaconf \
     rembg \
     onnxruntime \
     pygltflib \
@@ -50,7 +49,18 @@ conda run -n "$ENV_NAME" python -m pip install \
     tqdm \
     rich \
     pandas \
-    ninja
+    ninja \
+    "pytorch-lightning<2" \
+    "omegaconf==2.2.3" \
+    "nerfacc==0.3.3" \
+    matplotlib \
+    imageio \
+    imageio-ffmpeg \
+    scipy \
+    PyMCubes \
+    pyransac3d \
+    torch_efficient_distloss \
+    tensorboard
 
 echo "Building nvdiffrast for the RTX 5090..."
 conda run -n "$ENV_NAME" bash -c '
@@ -65,6 +75,19 @@ conda run -n "$ENV_NAME" bash -c '
         "git+https://github.com/NVlabs/nvdiffrast.git"
 '
 
+echo "Building tiny-cuda-nn for the RTX 5090..."
+conda run -n "$ENV_NAME" bash -c '
+    set -euo pipefail
+
+    export CUDA_HOME="$CONDA_PREFIX"
+    export PATH="$CONDA_PREFIX/bin:$PATH"
+    export CPATH="$CONDA_PREFIX/targets/x86_64-linux/include${CPATH:+:$CPATH}"
+    export TCNN_CUDA_ARCHITECTURES="120"
+
+    python -m pip install --no-build-isolation \
+        "git+https://github.com/NVlabs/tiny-cuda-nn/#subdirectory=bindings/torch"
+'
+
 echo
-echo "CRM environment setup complete."
+echo "CRM and NeuS environment setup complete."
 echo "Activate it with: conda activate $ENV_NAME"
