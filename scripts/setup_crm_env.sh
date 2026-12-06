@@ -1,4 +1,28 @@
 #!/usr/bin/env bash
+#
+# REVIEW  two blockers stop this env from running CRM, and both are pinned right here.
+# (1) nerfacc==0.3.3 cannot import. Wonder3D/instant-nsr-pl/models/neus.py line 11 imports
+#     OccGridEstimator, which exists only in 0.5.x -- the old 0.3.x OccupancyGrid calls are sitting
+#     commented out just below it from that migration. The themestation env that produced every
+#     checkpoint we have runs 0.5.2. Use that, and match pytorch-lightning to its 2.0.0 and
+#     omegaconf to its 2.3.0; the NeuS code's 1.x-era hooks (training_epoch_end,
+#     validation_step_end) are silently ignored under 2.0.0 and would start firing under 1.9, so a
+#     CRM number from a <2 pin would not be comparable with the Wonder3D and InstantMesh runs.
+# (2) xformers is omitted but hard-required. imagedream/ldm/modules/attention.py line 242 has a bare
+#     `assert XFORMERS_IS_AVAILBLE` in BasicTransformerBlock.__init__ with no fallback, and run.py
+#     reaches it (TwoStagePipeline -> instantiate_from_config -> openaimodel SpatialTransformer3D at
+#     lines 696/764/835 -> BasicTransformerBlock3D, which inherits that __init__), so stage 1 dies
+#     with "xformers is not available". crm-native-sdpa.patch only deletes the diffusers
+#     enable_xformers call in model/archs/unet.py: despite the filename it substitutes no SDPA, and
+#     MemoryEfficientCrossAttention.forward still calls xformers.ops.memory_efficient_attention at
+#     lines 198 and 212. Either extend the patch to use F.scaled_dot_product_attention and drop the
+#     assert, or pin an xformers built for torch 2.7.x -- note the current 0.0.36 requires
+#     torch>=2.10 and would clobber our 2.7.1.
+# Verified good, for the record: the pinned CRM commit resolves and the patch applies cleanly (its
+# CRLF context matches the target), --inputdir/--outdir match run.py exactly and the trailing slash
+# on --outdir is required by its string concatenation, and dropping kaolin, torch-scatter,
+# pymeshlab, opencv-contrib and gradio is correct -- CRM imports none of them. Minor: crm_weights/
+# is never read, since run.py pulls the three .pth files via hf_hub_download into the HF cache.
 set -euo pipefail
 
 ENV_NAME="crm"
