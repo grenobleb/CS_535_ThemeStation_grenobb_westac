@@ -24,7 +24,14 @@ conda install -y -n "$ENV_NAME" -c conda-forge libxcrypt
 echo "Installing PyTorch for CUDA 12.8..."
 conda run -n "$ENV_NAME" python -m pip install \
     --index-url https://download.pytorch.org/whl/cu128 \
-    torch==2.7.1 torchvision==0.22.1
+    torch==2.10.0 torchvision==0.25.0
+
+echo "Installing xFormers and MSLK..."
+conda run -n "$ENV_NAME" python -m pip install \
+    --index-url https://download.pytorch.org/whl/cu128 \
+    --extra-index-url https://pypi.org/simple \
+    "xformers==0.0.36" \
+    "mslk==1.0.0"
 
 echo "Installing CRM and NeuS Python dependencies..."
 conda run -n "$ENV_NAME" python -m pip install \
@@ -50,9 +57,9 @@ conda run -n "$ENV_NAME" python -m pip install \
     rich \
     pandas \
     ninja \
-    "pytorch-lightning<2" \
-    "omegaconf==2.2.3" \
-    "nerfacc==0.3.3" \
+    "pytorch-lightning==2.0.0" \
+    "omegaconf==2.3.0" \
+    "nerfacc==0.5.2" \
     matplotlib \
     imageio \
     imageio-ffmpeg \

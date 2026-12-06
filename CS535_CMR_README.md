@@ -33,12 +33,9 @@ The existing InstantMesh workflow is not replaced or modified by this integratio
 
 Relevant files and directories:
 
-```text
 CS_535_ThemeStation/
 ├── CRM/                              # Pinned CRM source (Git ignored)
 ├── crm_weights/                      # CRM model weights directory
-├── patches/
-│   └── crm-native-sdpa.patch         # Native PyTorch attention patch
 ├── scripts/
 │   ├── setup_crm_source.sh           # CRM source setup
 │   ├── setup_crm_env.sh              # CRM Conda environment setup
@@ -53,9 +50,9 @@ CS_535_ThemeStation/
 │   └── instant-nsr-pl/
 │       └── exp/                      # NeuS experiment outputs
 └── CS535_CMR_README.md
-```
 
-CRM source and generated outputs are not committed to the main repository. The source modification is maintained as a patch.
+
+CRM source and generated outputs are not committed to the main repository. The CRM source is retrieved at a pinned upstream commit.
 
 ## 4. CRM Source Setup
 
@@ -78,24 +75,7 @@ The script:
 1. Clones CRM if it is not already present.
 2. Fetches the upstream repository.
 3. Checks out the pinned commit.
-4. Applies the native PyTorch SDPA patch.
-5. Creates the `crm_weights/` directory.
-
-### Native PyTorch SDPA modification
-
-The original CRM implementation forces xformers memory-efficient attention by calling:
-
-```python
-self.unet.enable_xformers_memory_efficient_attention()
-```
-
-This call is removed so that Diffusers and PyTorch can use their default attention implementation, including native PyTorch SDPA.
-
-The modification is stored in:
-
-`patches/crm-native-sdpa.patch`
-
-This avoids forcing an xformers dependency for the RTX 5090 environment.
+4. Creates the `crm_weights/` directory.
 
 ## 5. CRM Environment Setup
 
@@ -109,8 +89,10 @@ The environment is configured for an NVIDIA RTX 5090.
 |---|---|
 | Python | 3.10 |
 | CUDA Toolkit | 12.8 |
-| PyTorch | 2.7.1 |
-| Torchvision | 0.22.1 |
+| PyTorch | 2.10.0 |
+| Torchvision | 0.25.0 |
+| xFormers | 0.0.36 |
+| MSLK | 1.0.0 |
 | NumPy | Below 2.0 |
 | CUDA architecture | 12.0 (Blackwell / sm_120) |
 
@@ -120,7 +102,7 @@ Run from the project root on the target GPU machine:
 ./scripts/setup_crm_env.sh
 ```
 
-The script creates the Conda environment, installs PyTorch and the CRM/NeuS dependencies, and builds the CUDA extensions.
+The script creates the Conda environment, installs PyTorch, xFormers, MSLK, and the CRM/NeuS dependencies, and builds the CUDA extensions.
 
 Activate the environment manually when needed:
 
@@ -130,11 +112,11 @@ conda activate crm
 
 ### Dependency notes
 
-- `nvdiffrast` is built from source and requires the CUDA toolkit and `nvcc`.
-- `tiny-cuda-nn` is built for CUDA architecture 12.0.
-- `nerfacc` is installed at version 0.3.3 for the existing NeuS code.
-- `xformers` is intentionally omitted in favor of native PyTorch attention.
+- `nerfacc` is pinned to version 0.5.2 for the existing NeuS code.
+- `xformers==0.0.36` and `mslk==1.0.0` provide the memory-efficient attention implementation used by CRM.
 - `huggingface_hub` is pinned to `0.25.2` for compatibility with CRM's Diffusers version.
+- `nvdiffrast` requires the CUDA toolkit and nvcc.
+- `tiny-cuda-nn` is built for CUDA architecture 12.0.
 - CRM model checkpoints are retrieved through Hugging Face during inference.
 
 ## 6. Running the Full Pipeline
