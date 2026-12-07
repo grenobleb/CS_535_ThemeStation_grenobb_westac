@@ -287,3 +287,5 @@ data/reference_models/renderings/*/*_[0-9]*/
 # a config, a wrapper). A blanket directory ignore makes `git add` fail silently, so:
 #   git add -f InstantMesh/<path>
 /InstantMesh/
+/CRM/
+/crm_weights/

@@ -64,6 +64,17 @@ def instantmesh_coarse3d_command(obj_name, suffix, gpu, port, mesh_path,
         f"bash scripts/run_coarse3d_instantmesh.sh "
         f"{obj_name}{suffix} {gpu} {port} {os.path.abspath(mesh_path)}"
     )
+    
+def crm_coarse3d_command(obj_name, suffix, gpu, port, mesh_path,
+                         env_bin=INSTANTMESH_ENV_BIN):
+    """The shell command for the CRM coarse-3D stage (render views + NeuS fit)."""
+    themestation_bin = os.path.expanduser(env_bin)
+    return (
+        f"PATH={themestation_bin}:$PATH PYTHON=python "
+        f"bash scripts/run_coarse3d_crm.sh "
+        f"{obj_name}{suffix} {gpu} {port} {os.path.abspath(mesh_path)}"
+    )
+
 
 
 def batch_child_options(args):
@@ -103,6 +114,8 @@ def coarse3d_ckpt_path(obj_name, suffix, backend):
         exp = f"mesh-ortho-{obj_name}{suffix}"
     elif backend == "instantmesh":
         exp = f"mesh-ortho-instantmesh-{obj_name}{suffix}"
+    elif backend == "crm":
+            exp = f"mesh-ortho-crm-{obj_name}{suffix}"
     else:
         raise ValueError(f"unknown coarse 3d backend: {backend!r}")
     return f"./Wonder3D/instant-nsr-pl/exp/{exp}/ckpts/epoch=0-step=5000.ckpt"
@@ -385,6 +398,42 @@ def run_pipe(gpu_ids, image_name, args):
 
                 run_bash([cmds["coarse3d"]], logfile)
                 print(f"Coarse3D model of {obj_name} generated!")
+            elif args.coarse_3d_backend == "crm":
+                            crm_out_dir = os.path.abspath(
+                                f"./outputs/crm/{obj_name}{suffix}")
+                            mesh_path = os.path.abspath(
+                                f"{crm_out_dir}/{obj_name}{suffix}.obj"
+                            )
+                            if os.path.exists(mesh_path):
+                                print("crm mesh exist, skip!")
+                            else:
+                                print("generate mesh with crm!")
+                                os.makedirs(crm_out_dir, exist_ok=True)
+                                image_path = os.path.abspath(f"{args.test_img_dir}/{image_name}")
+                                repo_root = os.path.abspath(".")
+                                mesh_args = [
+                                    f"cd CRM && HF_HOME={repo_root}/crm_weights "
+                                    f"CUDA_VISIBLE_DEVICES={gpu_ids[0]} "
+                                    f"~/miniforge3/envs/crm/bin/python run.py "
+                                    f"--inputdir {image_path} --outdir {crm_out_dir}"
+                                ]
+                                run_bash(mesh_args, logfile)
+                                
+                                generated_objs = [
+                                    os.path.join(root, f)
+                                    for root, _, files in os.walk(crm_out_dir)
+                                    for f in files if f.endswith(".obj")
+                                ]
+                                if generated_objs and not os.path.exists(mesh_path):
+                                    os.replace(generated_objs[0], mesh_path)
+                                print(f"CRM mesh of {obj_name} generated!")
+            
+                            coarse3d_args = [
+                                crm_coarse3d_command(
+                                    obj_name, suffix, gpu_ids[0], args.port, mesh_path)
+                            ]
+                            run_bash(coarse3d_args, logfile)
+                            print(f"Coarse3D model of {obj_name} generated!")
             else:
                 with cd("./Wonder3D/instant-nsr-pl"):
                     run_bash([cmds["coarse3d"]], logfile)
@@ -632,7 +681,7 @@ def build_arg_parser():
     parser.add_argument("--get_coarse_3d", action="store_true")
     parser.add_argument(
         "--coarse_3d_backend",
-        choices=["wonder3d", "instantmesh"],
+        choices=["wonder3d", "instantmesh", "crm"],
         default="wonder3d",
         help="how the coarse 3D checkpoint is produced",
     )
